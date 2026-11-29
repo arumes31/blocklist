@@ -1,25 +1,60 @@
 <p align="center">
-  <img src="cmd/server/static/cd/logo.png" alt="Blocklist" width="800" />
+  <img src="cmd/server/static/cd/logo.png" alt="Blocklist: self-hosted IP blocklist for firewalls, WAFs and applications" width="800" />
 </p>
 
 <p align="center">
-  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go" alt="Go 1.27" /></a>
+  <a href="https://github.com/arumes31/blocklist/actions/workflows/go-ci.yml"><img src="https://github.com/arumes31/blocklist/actions/workflows/go-ci.yml/badge.svg?branch=main" alt="Go CI status" /></a>
+  <a href="https://github.com/arumes31/blocklist/actions/workflows/codeql.yml"><img src="https://github.com/arumes31/blocklist/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL status" /></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27" /></a>
+  <a href="docker-compose.go.yml"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" /></a>
   <a href="docker-compose.go.yml"><img src="https://img.shields.io/badge/Redis-required-DC382D?logo=redis&logoColor=white" alt="Redis required" /></a>
   <a href="Dockerfile"><img src="https://img.shields.io/badge/Docker-non--root-2496ED?logo=docker&logoColor=white" alt="Non-root Docker image" /></a>
-  <a href="https://github.com/arumes31/blocklist/actions"><img src="https://img.shields.io/badge/CI-GitHub_Actions-blue?logo=githubactions" alt="CI" /></a>
-  <a href=".github/SECURITY_CHECKS.md"><img src="https://img.shields.io/badge/Security-CodeQL-blue?logo=github" alt="Security checks" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License: MIT" /></a>
 </p>
 
-# Blocklist App (Go Edition)
+<h1 align="center">Blocklist App (Go Edition)</h1>
 
-A self-hosted IP blocklist platform for firewall, WAF and application integrations.
-Manage temporary or persistent blocks, whitelists and exclusions through a Go API
-and a responsive web workspace, with GeoIP enrichment and live activity updates.
+<p align="center">
+  <b>One place to block, whitelist and exclude IPs, and one feed every firewall can fetch.</b><br />
+  A self-hosted Go API and web workspace with GeoIP enrichment and live activity updates.
+</p>
 
-This README describes the current source tree. A running `latest` image only
-contains changes that have been published and pulled; editing or merging source
-does not by itself update an existing deployment.
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#api-endpoints">API</a> ·
+  <a href="#configuration">Configuration</a> ·
+  <a href="ENTRA_SETUP.md">Entra setup</a> ·
+  <a href="TESTING.md">Testing</a>
+</p>
+
+<p align="center">
+  <img src="assets/readme/threat-map.png" width="100%" alt="Threat map showing active blocked IP origins on a globe, with origin list, signal inspection and a 24-hour block trend" />
+</p>
+
+## Why Blocklist
+
+- **Feeds for any firewall:** firewalls and WAFs pull a plain newline-separated
+  blocklist from `/api/v1/raw` and an authenticated whitelist from
+  `/api/v1/whitelists-raw`; sources push block/unblock actions to
+  `POST /api/v1/webhook`.
+- **Guard rails against self-inflicted outages:** the excluded list protects IPs,
+  CIDRs and domains from accidental blocking, and CIDR prefix limits stop any
+  single entry from switching off blocking for the whole address space.
+- **Live, enriched view:** blocks are enriched with GeoIP country, city and ASN data
+  (when MaxMind databases are configured),
+  and the dashboard and threat map update over WebSockets.
+- **Role-based access:** local accounts with TOTP, Microsoft Entra sign-in,
+  custom roles and scoped API tokens, with separate event and system-audit logs.
+
+## Quick start
+
+```sh
+# Set SECRET_KEY (32+ chars), GUI_PASSWORD, POSTGRES_PASSWORD and REDIS_PASSWORD first
+docker compose -f docker-compose.go.yml up --build -d
+```
+
+Open `http://localhost:5000` (set `COOKIE_SECURE=false` for plain HTTP) and sign in
+as `admin`. Read [Getting started](#getting-started) before exposing it to a network.
 
 | Guide | Contents |
 | --- | --- |
@@ -31,6 +66,11 @@ does not by itself update an existing deployment.
 | [Regression tests](TESTING.md) | Unit, integration, browser, accessibility and visual checks |
 | [Release instructions](.github/RELEASING.md) | Protected production approval, image publication and rollback |
 | [Security checks](.github/SECURITY_CHECKS.md) | CI scanners and repository protection setup |
+
+> [!NOTE]
+> This README describes the current source tree. A running `latest` image only
+> contains changes that have been published and pulled; editing or merging source
+> does not by itself update an existing deployment.
 
 ## Architecture
 
