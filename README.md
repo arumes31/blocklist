@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/threat-map-previews/production.png" width="100%" alt="Threat map showing active blocked IP origins on a globe, with origin list, signal inspection and a 24-hour block trend" />
+  <img src="assets/readme/threat-map.png" width="100%" alt="Threat map showing active blocked IP origins on a globe, with origin list, signal inspection and a 24-hour block trend" />
 </p>
 
 ## Why Blocklist
