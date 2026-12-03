@@ -38,9 +38,9 @@ LABEL org.opencontainers.image.description="Hardened Blocklist API with GeoIP an
 # Create a non-root user
 RUN addgroup -S blocklist && adduser -S blocklist -G blocklist
 
-# Install runtime data and apply targeted OpenSSL security updates without a
+# Install runtime data and apply targeted OpenSSL and BusyBox security updates without a
 # non-reproducible full-system upgrade.
-RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3 libssl3
+RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3 libssl3 busybox busybox-binsh ssl_client
 
 WORKDIR /home/blocklist/
 
