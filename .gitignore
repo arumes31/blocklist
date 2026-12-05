@@ -66,3 +66,6 @@ publication.json
 
 .stfolder/
 .stignore
+
+# graphify knowledge graph output
+graphify-out/
