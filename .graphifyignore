@@ -1,0 +1,10 @@
+# Vendored third-party JS bundles (API docs viewers, charting, maps, htmx)
+cmd/server/static/js/scalar-api-reference.js
+cmd/server/static/js/rapidoc-min.js
+cmd/server/static/js/chart.js
+cmd/server/static/js/htmx.min.js
+cmd/server/static/js/leaflet.js
+cmd/server/static/js/leaflet-ant-path.js
+cmd/server/static/js/leaflet-heat.js
+cmd/server/static/js/leaflet.markercluster.js
+cmd/server/static/js/simplex-noise.min.js
