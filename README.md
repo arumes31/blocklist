@@ -311,8 +311,9 @@ New tokens expire after 90 days unless you choose another lifetime or **Never
 expires** when creating them (`expires_in_days` in the API, `0` for never).
 Creating, re-scoping and revoking a token require a recently verified browser
 session, like other sensitive changes. Changing or resetting the owner's password
-or authenticator, or disabling and re-enabling the account, revokes every token
-issued before that change: issue new tokens for integrations afterwards. Tokens
+or authenticator revokes every token issued before that change: issue new tokens
+for integrations afterwards. Permission changes and disabling then re-enabling an
+account do not revoke tokens. Tokens
 created before migration `000021_api_token_session_version` keep their original
 (possibly unlimited) lifetime; the **Expires** column in Settings shows which.
 

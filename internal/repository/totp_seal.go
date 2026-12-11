@@ -12,6 +12,12 @@ import (
 	"strings"
 )
 
+// keepTokensCurrent moves an account's API tokens along with a session_version
+// bump that is not a credential reset (status or permission change). Tokens
+// are revoked by falling behind the owner's version, so only password and
+// authenticator resets, which do not run this, revoke them.
+const keepTokensCurrent = `UPDATE api_tokens SET session_version = session_version + 1 WHERE username = $1`
+
 // sealedSeedPrefix marks an encrypted TOTP seed. Plaintext seeds are base32
 // and can never start with it.
 const sealedSeedPrefix = "enc:v1:"
@@ -75,7 +81,7 @@ func (p *PostgresRepository) EncryptStoredTOTPSeeds() error {
 		Token    string `db:"token"`
 	}
 	// The prefix contains no LIKE wildcards.
-	if err := p.db.Select(&rows, "SELECT username, token FROM admins WHERE token <> '' AND token NOT LIKE '"+sealedSeedPrefix+"%'"); err != nil {
+	if err := p.db.Select(&rows, "SELECT username, token FROM admins WHERE token <> '' AND token NOT LIKE $1", sealedSeedPrefix+"%"); err != nil {
 		return fmt.Errorf("listing plaintext authenticator secrets: %w", err)
 	}
 	for _, row := range rows {

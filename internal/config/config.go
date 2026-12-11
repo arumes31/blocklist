@@ -197,7 +197,8 @@ func getRetentionMonths(key string, fallback int) int {
 // which keeps a secret out of the process environment and `docker inspect`.
 func getEnv(key, fallback string) string {
 	if path := os.Getenv(key + "_FILE"); path != "" {
-		data, err := os.ReadFile(path) // #nosec G304 -- operator-supplied path
+		// The path is deployment configuration set by the operator, not request input.
+		data, err := os.ReadFile(path) // #nosec G304 G703
 		if err != nil {
 			// Falling back to a default here could start with an empty password.
 			log.Fatalf("reading %s_FILE: %v", key, err)

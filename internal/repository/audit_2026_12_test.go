@@ -81,10 +81,23 @@ func TestTOTPSeedsEncryptedAtRestAndTokensBoundToCredentialVersion(t *testing.T)
 	token, err := repo.GetAPITokenByHash("hash-1")
 	require.NoError(t, err)
 	require.Equal(t, legacy.SessionVersion, token.SessionVersion)
+	current := func() (tokenVersion, ownerVersion int) {
+		t.Helper()
+		token, err := repo.GetAPITokenByHash("hash-1")
+		require.NoError(t, err)
+		owner, err := repo.GetAdmin("legacy")
+		require.NoError(t, err)
+		return token.SessionVersion, owner.SessionVersion
+	}
+	// A permission change ends sessions but keeps tokens (their scope is
+	// bounded by the owner's live permissions instead).
+	require.NoError(t, repo.UpdateAdminPermissions("legacy", "gui_read"))
+	tokenVersion, ownerVersion := current()
+	require.Equal(t, legacy.SessionVersion+1, ownerVersion)
+	require.Equal(t, ownerVersion, tokenVersion)
 	require.NoError(t, repo.UpdateAdminPassword("legacy", "new-hash"))
-	legacy, err = repo.GetAdmin("legacy")
-	require.NoError(t, err)
-	require.Less(t, token.SessionVersion, legacy.SessionVersion)
+	tokenVersion, ownerVersion = current()
+	require.Less(t, tokenVersion, ownerVersion)
 
 	// Search text is literal: "%" must not match everything.
 	require.NoError(t, repo.LogAction("legacy", "TEST_ACTION", "target", "plain reason"))

@@ -225,7 +225,13 @@ func (p *PostgresRepository) UpdateAdminToken(username, token string) error {
 }
 
 func (p *PostgresRepository) UpdateAdminPermissions(username, permissions string) error {
-	_, err := p.db.Exec("UPDATE admins SET permissions = $1, role_id = NULL, session_version = session_version + 1 WHERE username = $2", permissions, username)
+	// One statement, so tokens cannot be left behind (revoked) by a failure
+	// between the two updates; see keepTokensCurrent.
+	_, err := p.db.Exec(`WITH bumped AS (
+			UPDATE admins SET permissions = $1, role_id = NULL, session_version = session_version + 1
+			WHERE username = $2 RETURNING username)
+		UPDATE api_tokens SET session_version = session_version + 1 WHERE username IN (SELECT username FROM bumped)`,
+		permissions, username)
 	return err
 }
 
