@@ -4,8 +4,8 @@ go 1.27.5
 
 require (
 	github.com/alicebob/miniredis/v2 v2.41.0
-	github.com/bytedance/sonic v1.15.5
-	github.com/coreos/go-oidc/v3 v3.21.0
+	github.com/bytedance/sonic v1.16.0
+	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/gin-contrib/sessions v1.1.4
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-jose/go-jose/v4 v4.1.9
