@@ -55,6 +55,13 @@ func Bootstrap(cfg *config.Config) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to Postgres: %w", err)
 	}
+	totpKey := cfg.TOTPEncryptionKey
+	if totpKey == "" {
+		totpKey = cfg.SecretKey
+	}
+	if err := pgRepo.SetTOTPKey(totpKey); err != nil {
+		return nil, err
+	}
 
 	// Initialize Services
 	authService := service.NewAuthService(pgRepo, redisRepo)

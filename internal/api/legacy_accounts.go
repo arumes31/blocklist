@@ -35,10 +35,9 @@ func (h *APIHandler) createLegacyAdmin(c *gin.Context, account models.AdminAccou
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter a valid account name and role label."})
 		return
 	}
-	// Preserve the original API's shorter passwords. The managed UI retains its
-	// 12-byte minimum; bcrypt rejects passwords longer than 72 bytes in both paths.
-	if password == "" || len(password) > 72 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Use a non-empty password of at most 72 bytes."})
+	// Same policy as the managed path; bcrypt rejects more than 72 bytes.
+	if len(password) < 12 || len(password) > 72 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Use a password of 12 to 72 bytes."})
 		return
 	}
 	if account.Role == "" {

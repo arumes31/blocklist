@@ -11,15 +11,21 @@ services:
       REDIS_PORT: 6379
       REDIS_DB: 0
       REDIS_LIM_DB: 1
-      # Required secrets: export them or put them in an untracked .env file.
-      # Generate SECRET_KEY with e.g. `openssl rand -base64 48`.
-      POSTGRES_URL: "postgres://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/blocklist?sslmode=disable"
+      # Required secrets (SECRET_KEY, GUI_PASSWORD, POSTGRES_PASSWORD,
+      # REDIS_PASSWORD): export them or put them in an untracked .env file.
+      # Generate SECRET_KEY with e.g. `openssl rand -base64 48`. They reach the
+      # containers as files under /run/secrets (see `secrets:` below), not as
+      # environment variables, so `docker inspect` does not show them. After
+      # changing one, recreate the containers: `up -d --force-recreate`.
+      # Use sslmode=require (or verify-full) when PostgreSQL is on another host.
+      POSTGRES_URL: "postgres://postgres@postgres:5432/blocklist?sslmode=${POSTGRES_SSLMODE:-disable}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       LOGWEB: "false"
-      SECRET_KEY: "${SECRET_KEY:?set SECRET_KEY to 32+ random characters}"
+      SECRET_KEY_FILE: /run/secrets/secret_key
       BLOCKED_RANGES: "127.0.0.1/32, 0.0.0.0/32, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12"
       GUIAdmin: admin
-      GUIPassword: "${GUI_PASSWORD:?set GUI_PASSWORD}"
-      REDIS_PASSWORD: "${REDIS_PASSWORD:?set REDIS_PASSWORD}"
+      GUIPassword_FILE: /run/secrets/gui_password
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
       METRICS_ALLOWED_IPS: "127.0.0.1"
       GEOIPUPDATE_ACCOUNT_ID: "${GEOIPUPDATE_ACCOUNT_ID:-}"
       GEOIPUPDATE_LICENSE_KEY: "${GEOIPUPDATE_LICENSE_KEY:-}"
@@ -46,6 +52,7 @@ services:
       SMTP_PASS: ""
       SMTP_FROM: "alerts@example.com"
       SMTP_TO: "admin@example.com"
+    secrets: [secret_key, gui_password, postgres_password, redis_password]
     volumes:
       - './geoip_data:/home/blocklist/geoip'
     depends_on:
@@ -57,13 +64,15 @@ services:
 
   redis:
     image: "redis:8.10.3-alpine@sha256:21090af93f8324db2f0f0f4f38a7c60369d47d917e000c3423d89d2ae2883537"
-    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?set REDIS_PASSWORD}"]
-    environment:
-      REDISCLI_AUTH: "${REDIS_PASSWORD:?set REDIS_PASSWORD}"
+    # The password is read from the secret file and passed as configuration on
+    # stdin, so it is in neither the environment nor the command line. It must
+    # not contain a double quote, a backslash or a line break.
+    command: ["sh", "-c", "printf 'requirepass \"%s\"\\n' \"$$(cat /run/secrets/redis_password)\" | exec redis-server - --appendonly yes"]
+    secrets: [redis_password]
     volumes:
       - ./redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -72,8 +81,9 @@ services:
   postgres:
     image: "postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297"
     environment:
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}"
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
       POSTGRES_DB: blocklist
+    secrets: [postgres_password]
     volumes:
       - ./postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -82,3 +92,13 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+
+secrets:
+  secret_key:
+    environment: SECRET_KEY
+  gui_password:
+    environment: GUI_PASSWORD
+  postgres_password:
+    environment: POSTGRES_PASSWORD
+  redis_password:
+    environment: REDIS_PASSWORD

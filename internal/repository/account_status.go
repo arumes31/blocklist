@@ -50,6 +50,11 @@ func (p *PostgresRepository) SetAdminDisabled(ctx context.Context, change models
 	if count != 1 {
 		return sql.ErrNoRows
 	}
+	// Re-enabling restores otherwise-valid tokens; the Disabled flag is what
+	// blocks them meanwhile.
+	if _, err := tx.ExecContext(ctx, keepTokensCurrent, current.Username); err != nil {
+		return fmt.Errorf("updating account tokens: %w", err)
+	}
 	action := "ENABLE_ADMIN"
 	if change.Disabled {
 		action = "DISABLE_ADMIN"

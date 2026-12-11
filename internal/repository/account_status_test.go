@@ -132,6 +132,7 @@ func TestAccountStatus(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, token.Username, stored.Username)
 			require.Equal(t, token.Permissions, stored.Permissions)
+			require.Equal(t, after.SessionVersion, stored.SessionVersion, "a status change must not revoke tokens")
 			// Repeating the same desired state is a no-op, not another invalidation.
 			require.NoError(t, change(t, before.Username, disabled))
 			require.Equal(t, after.SessionVersion, get(t, before.Username).SessionVersion)

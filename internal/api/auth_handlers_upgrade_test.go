@@ -27,6 +27,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
+	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -59,6 +60,11 @@ func TestAPIHandler_UpgradeTokenCompatibility(t *testing.T) {
 	pg, err := repository.NewPostgresRepository(dsn, dsn, 100)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pg.Close()) })
+	// Tokens are written and read back the way the schema-16 application did;
+	// the current repository needs columns that later migrations add.
+	legacyDB, err := sqlx.Connect("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, legacyDB.Close()) })
 	password := rand.Text()
 	passwordHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	require.NoError(t, err)
@@ -94,10 +100,13 @@ func TestAPIHandler_UpgradeTokenCompatibility(t *testing.T) {
 			TokenHash: hex.EncodeToString(hash[:]), Name: fixture.name, Username: fixture.name,
 			Role: "admin", Permissions: fixture.scopes, AllowedIPs: fixture.allowedIPs, ExpiresAt: fixture.expiresAt,
 		}
-		require.NoError(t, pg.CreateAPIToken(token))
-		before, err := pg.GetAPITokenByHash(token.TokenHash)
+		_, err := legacyDB.NamedExec(`INSERT INTO api_tokens (token_hash, name, username, role, permissions, allowed_ips, expires_at)
+			VALUES (:token_hash, :name, :username, :role, :permissions, :allowed_ips, :expires_at)`, token)
 		require.NoError(t, err)
-		tokens[fixture.name], stored[fixture.name] = raw, *before
+		var before models.APIToken
+		require.NoError(t, legacyDB.Get(&before, `SELECT id, token_hash, name, username, role, permissions, allowed_ips,
+			created_at, expires_at, last_used, last_used_ip FROM api_tokens WHERE token_hash = $1`, token.TokenHash))
+		tokens[fixture.name], stored[fixture.name] = raw, before
 	}
 	require.NoError(t, pg.LogAction("fortigate", "BLOCK", "198.51.100.9", "pre-upgrade-event"))
 	require.NoError(t, pg.LogAction("fortigate", "CHANGE_PASSWORD", "fortigate", "pre-upgrade-audit"))
@@ -112,9 +121,13 @@ func TestAPIHandler_UpgradeTokenCompatibility(t *testing.T) {
 	for name, before := range stored {
 		after, err := pg.GetAPITokenByHash(before.TokenHash)
 		require.NoError(t, err)
-		require.Equal(t, before, *after, "upgrade must preserve every token column: %s", name)
 		owner, err := pg.GetAdmin(name)
 		require.NoError(t, err)
+		// The upgrade binds each existing token to its owner's current
+		// credential version, so it keeps working until the next reset.
+		require.Positive(t, owner.SessionVersion)
+		before.SessionVersion, before.OwnerSessionVersion = owner.SessionVersion, owner.SessionVersion
+		require.Equal(t, before, *after, "upgrade must preserve every token column: %s", name)
 		require.Equal(t, string(passwordHash), owner.PasswordHash)
 		require.Equal(t, "preserved-mfa", owner.Token)
 		require.Equal(t, ownerRights, owner.Permissions)

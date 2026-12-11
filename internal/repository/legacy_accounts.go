@@ -108,6 +108,10 @@ func (p *PostgresRepository) UpdateLegacyAdminPermissions(
 	if count != 1 {
 		return sql.ErrNoRows
 	}
+	// Token scopes are already bounded by the owner's live permissions.
+	if _, err := tx.ExecContext(ctx, keepTokensCurrent, expected.Username); err != nil {
+		return fmt.Errorf("updating account tokens: %w", err)
+	}
 	if err := auditIdentity(
 		ctx,
 		tx,
