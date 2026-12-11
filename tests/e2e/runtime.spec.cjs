@@ -53,7 +53,9 @@ test('API health, embedded assets and authentication boundary', async ({playwrig
     const logo = await request.get('/cd/logo.png');
     expect(logo.status()).toBe(200);
     expect(logo.headers()['content-type']).toContain('image/png');
-    const schema = await request.get('/openapi.json');
+    const anonymous = await request.get('/openapi.json');
+    expect(new URL(anonymous.url()).pathname, 'The API schema requires sign-in').toBe('/login');
+    const schema = await api.get('/openapi.json');
     expect(schema.status()).toBe(200);
     expect((await schema.json()).paths).toHaveProperty('/api/v1/ips');
   } finally {

@@ -125,6 +125,12 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                             required style="flex: 1;">
                         <input aria-label="Allowed Source IPs/CIDRs (comma-separated, optional)" type="text" name="allowed_ips" class="filter-input"
                             placeholder="Allowed Source IPs/CIDRs (comma-separated, optional)" style="flex: 1.5;">
+                        <select aria-label="Token lifetime" name="expires_in_days" class="filter-input">
+                            <option value="30">Expires in 30 days</option>
+                            <option value="90" selected>Expires in 90 days</option>
+                            <option value="365">Expires in 1 year</option>
+                            <option value="0">Never expires</option>
+                        </select>
                         <input type="hidden" name="permissions" id="tokenPermsInput">
                         <button type="submit" class="btn btn-danger">Create Token</button>
                     </div>
@@ -165,6 +171,7 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                             <th>Permissions</th>
                             <th>IP Restrictions</th>
                             <th>Created</th>
+                            <th>Expires</th>
                             <th>Last Used</th>
                             <th>Action</th>
                         </tr>
@@ -219,6 +226,7 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                                 {{ end }}
                             </td>
                             <td><span class="utc-timestamp">{{ .CreatedAt }}</span></td>
+                            <td>{{ if .ExpiresAt }}<span class="utc-timestamp">{{ .ExpiresAt }}</span>{{ else }}Never{{ end }}</td>
                             <td>
                                 {{ if .LastUsed }}
                                 <span class="utc-timestamp">{{ .LastUsed }}</span>
@@ -250,6 +258,7 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                             <th>Owner</th>
                             <th>Name</th>
                             <th>Created</th>
+                            <th>Expires</th>
                             <th>Last Used</th>
                             <th>Action</th>
                         </tr>
@@ -260,6 +269,7 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                             <td style="font-weight: 600;">{{ .Username }}</td>
                             <td>{{ .Name }}</td>
                             <td><span class="utc-timestamp">{{ .CreatedAt }}</span></td>
+                            <td>{{ if .ExpiresAt }}<span class="utc-timestamp">{{ .ExpiresAt }}</span>{{ else }}Never{{ end }}</td>
                             <td>
                                 {{ if .LastUsed }}
                                 <span class="utc-timestamp">{{ .LastUsed }}</span>
@@ -462,6 +472,10 @@ curl -u admin:password {{ .base_url }}/api/v1/whitelists-raw</code></pre>
             }
         });
 
+        // Token changes need a recent identity check; the server answers an
+        // HTMX request that lacks one with this event.
+        document.body.addEventListener('openSudoModal', () => { location.href = '/sudo?next=/settings'; });
+
         // Initial convert
         convertTimestamps();
 
@@ -519,11 +533,16 @@ curl -u admin:password {{ .base_url }}/api/v1/whitelists-raw</code></pre>
 
             fetch('/api/v1/settings/tokens/' + id + '/permissions', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
                 body: JSON.stringify({ permissions })
             })
                 .then(response => {
-                    if (response.ok) {
+                    if (response.status === 403) {
+                        response.json().then(body => {
+                            if (body.reauth_url) location.href = '/sudo?next=/settings';
+                            else showToast('Failed: ' + body.error, 'danger');
+                        });
+                    } else if (response.ok) {
                         showToast('Permissions updated successfully', 'success');
                         // Refresh the token list
                         htmx.trigger('#tokenForm', 'newToken'); // This is a bit hacky but should work to refresh the list if tokenForm targets it

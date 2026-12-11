@@ -3,6 +3,7 @@ package repository
 import (
 	"blocklist/internal/models"
 	"context"
+	"crypto/cipher"
 	"errors"
 	"fmt"
 	"github.com/bytedance/sonic"
@@ -21,6 +22,7 @@ type PostgresRepository struct {
 	readDb             *sqlx.DB
 	auditLogLimitPerIP int
 	logRetention       models.LogRetention
+	seedAEAD           cipher.AEAD // nil stores TOTP seeds as given
 }
 
 // Ping checks both database connections without querying application tables.
@@ -76,11 +78,19 @@ func NewPostgresRepository(
 	}, nil
 }
 
+// likeEscaper makes user search text literal inside a LIKE pattern
+// (backslash is PostgreSQL's default LIKE escape character).
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func (p *PostgresRepository) GetAdmin(username string) (*models.AdminAccount, error) {
 	var admin models.AdminAccount
 	err := p.db.Get(&admin, adminSelect+" WHERE a.username = $1", username)
 	if err != nil {
 		return nil, err
+	}
+	if admin.Token, err = p.openSeed(admin.Token); err != nil {
+		zlog.Error().Err(err).Str("username", username).Msg("Sign-in with this authenticator is impossible until it is reset")
+		admin.Token = unreadableSeed
 	}
 	return &admin, nil
 }
@@ -155,6 +165,7 @@ func (p *PostgresRepository) CreateAdmin(admin models.AdminAccount) error {
 	if admin.SessionVersion == 0 {
 		admin.SessionVersion = 1
 	}
+	admin.Token = p.sealSeed(admin.Token)
 	_, err := p.db.NamedExec("INSERT INTO admins (username, password_hash, token, role, permissions, session_version) VALUES (:username, :password_hash, :token, :role, :permissions, :session_version)", admin)
 	return err
 }
@@ -175,7 +186,7 @@ func (p *PostgresRepository) EnrollAdminToken(username, token string, expectedVe
 	result, err := p.db.Exec(
 		`UPDATE admins SET token = $1, session_version = session_version + 1
 		WHERE username = $2 AND token = '' AND session_version = $3 AND NOT disabled`,
-		token,
+		p.sealSeed(token),
 		username,
 		expectedVersion,
 	)
@@ -198,7 +209,7 @@ func (p *PostgresRepository) UpdateAdminToken(username, token string) error {
 	result, err := p.db.Exec(
 		`UPDATE admins SET token = $1, session_version = session_version + 1
 		WHERE username = $2 AND (NOT disabled OR $1 = '')`,
-		token,
+		p.sealSeed(token),
 		username,
 	)
 	if err != nil {
@@ -215,7 +226,13 @@ func (p *PostgresRepository) UpdateAdminToken(username, token string) error {
 }
 
 func (p *PostgresRepository) UpdateAdminPermissions(username, permissions string) error {
-	_, err := p.db.Exec("UPDATE admins SET permissions = $1, role_id = NULL, session_version = session_version + 1 WHERE username = $2", permissions, username)
+	// One statement, so tokens cannot be left behind (revoked) by a failure
+	// between the two updates; see keepTokensCurrent.
+	_, err := p.db.Exec(`WITH bumped AS (
+			UPDATE admins SET permissions = $1, role_id = NULL, session_version = session_version + 1
+			WHERE username = $2 RETURNING username)
+		UPDATE api_tokens SET session_version = session_version + 1 WHERE username IN (SELECT username FROM bumped)`,
+		permissions, username)
 	return err
 }
 
@@ -232,18 +249,41 @@ func (p *PostgresRepository) DeleteAdmin(username string) error {
 func (p *PostgresRepository) GetAllAdmins() ([]models.AdminAccount, error) {
 	var admins []models.AdminAccount
 	err := p.db.Select(&admins, adminSelect+" ORDER BY a.username")
+	// Listings never need a usable seed; Token only tells whether an
+	// authenticator is enrolled.
+	for i := range admins {
+		if admins[i].Token != "" {
+			admins[i].Token = unreadableSeed
+		}
+	}
 	return admins, err
 }
 
 func (p *PostgresRepository) CreateAPIToken(token models.APIToken) error {
-	_, err := p.db.NamedExec("INSERT INTO api_tokens (token_hash, name, username, role, permissions, allowed_ips, expires_at) VALUES (:token_hash, :name, :username, :role, :permissions, :allowed_ips, :expires_at)", token)
-	return err
+	// FOR SHARE waits for a concurrent change of the owner's session_version,
+	// so the token is never issued at a version that change has moved past.
+	result, err := p.db.NamedExec(`INSERT INTO api_tokens
+			(token_hash, name, username, role, permissions, allowed_ips, expires_at, session_version)
+		SELECT :token_hash, :name, :username, :role, :permissions, :allowed_ips, :expires_at, session_version
+		FROM admins WHERE username = :username FOR SHARE`, token)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return errors.Join(err, errors.New("token owner does not exist"))
+	}
+	return nil
 }
 
 // GetAPITokenByHash lookups a token by its SHA256 hash
 func (p *PostgresRepository) GetAPITokenByHash(hash string) (*models.APIToken, error) {
 	var token models.APIToken
-	err := p.db.Get(&token, "SELECT id, token_hash, name, username, role, permissions, allowed_ips, created_at, expires_at, last_used, last_used_ip FROM api_tokens WHERE token_hash = $1", hash)
+	// Both versions come from one statement, so a concurrent status or
+	// permission change (which moves them together) cannot be seen half-done.
+	err := p.db.Get(&token, `SELECT t.id, t.token_hash, t.name, t.username, t.role, t.permissions, t.allowed_ips,
+			t.created_at, t.expires_at, t.last_used, t.last_used_ip, t.session_version,
+			a.session_version AS owner_session_version
+		FROM api_tokens t JOIN admins a ON a.username = t.username WHERE t.token_hash = $1`, hash)
 	if err != nil {
 		return nil, err
 	}
@@ -441,7 +481,7 @@ func (p *PostgresRepository) GetAuditLogsPaginated(limit, offset int, actor, act
 		queryBuilder.WriteString(" OR reason ILIKE $")
 		queryBuilder.WriteString(idxStr)
 		queryBuilder.WriteString(")")
-		params = append(params, "%"+query+"%")
+		params = append(params, "%"+likeEscaper.Replace(query)+"%")
 		paramIdx++
 	}
 

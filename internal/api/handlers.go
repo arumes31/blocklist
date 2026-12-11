@@ -423,7 +423,7 @@ func (h *APIHandler) RegisterRoutes(r *gin.Engine) {
 	// Webhooks handle their own granular permission checks and multiple auth types
 	v1.POST("/webhook", h.AuthMiddleware(), h.SessionCheckMiddleware(), h.webhookLimiter, h.Webhook)
 
-	r.GET("/openapi.json", h.OpenAPI)
+	r.GET("/openapi.json", h.AuthMiddleware(), h.SessionCheckMiddleware(), h.OpenAPI)
 	r.GET("/docs", h.AuthMiddleware(), h.SessionCheckMiddleware(), func(c *gin.Context) {
 		session := sessions.Default(c)
 		username := session.Get("username")
@@ -462,9 +462,9 @@ func (h *APIHandler) RegisterRoutes(r *gin.Engine) {
 		auth.DELETE("/api/v1/settings/webhooks/:id", h.PermissionMiddleware("manage_webhooks"), h.DeleteOutboundWebhook)
 
 		// API Tokens
-		auth.POST("/api/v1/settings/tokens", h.PermissionMiddleware("manage_api_tokens"), h.CreateAPIToken)
-		auth.DELETE("/api/v1/settings/tokens/:id", h.PermissionMiddleware("manage_api_tokens"), h.DeleteAPIToken)
-		auth.POST("/api/v1/settings/tokens/:id/permissions", h.PermissionMiddleware("manage_api_tokens"), h.UpdateAPITokenPermissions)
+		auth.POST("/api/v1/settings/tokens", h.PermissionMiddleware("manage_api_tokens"), h.SudoMiddleware(), h.CreateAPIToken)
+		auth.DELETE("/api/v1/settings/tokens/:id", h.PermissionMiddleware("manage_api_tokens"), h.SudoMiddleware(), h.DeleteAPIToken)
+		auth.POST("/api/v1/settings/tokens/:id/permissions", h.PermissionMiddleware("manage_api_tokens"), h.SudoMiddleware(), h.UpdateAPITokenPermissions)
 		auth.DELETE("/api/v1/admin/tokens/:id", h.PermissionMiddleware("manage_global_tokens"), h.SudoMiddleware(), h.AdminRevokeAPIToken)
 
 		// Enforcement actions

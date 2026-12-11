@@ -55,7 +55,7 @@ func (s *AuthService) CheckAuth(username, password, token string) bool {
 				}
 			}
 			owner, err := s.pg.GetAdmin(t.Username)
-			return err == nil && owner != nil && !owner.Disabled
+			return err == nil && owner != nil && !owner.Disabled && !t.Revoked()
 		}
 	}
 

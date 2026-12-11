@@ -83,6 +83,9 @@ func main() {
 
 	// 1. Derive Session Keys
 	authKey, blockKey := deriveSessionKeys(cfg.SecretKey)
+	if cfg.TOTPEncryptionKey != "" {
+		requireStrongSecret("TOTP_ENCRYPTION_KEY", cfg.TOTPEncryptionKey)
+	}
 
 	// 2. Run Database Migrations
 	if cfg.PostgresURL == "" {
@@ -100,6 +103,10 @@ func main() {
 		zlog.Fatal().Err(err).Msg("Failed to bootstrap app")
 	}
 	defer a.Close()
+	// Seeds written before encryption at rest existed are encrypted now.
+	if err := a.PgRepo.EncryptStoredTOTPSeeds(); err != nil {
+		zlog.Fatal().Err(err).Msg("Failed to encrypt stored authenticator secrets; refusing to start")
+	}
 
 	// 4. Seed Admin User if missing
 	seedAdminUser(a, cfg)
@@ -182,12 +189,7 @@ func deriveSessionKeys(secretKey string) (authKey, blockKey []byte) {
 	// authentication/encryption keys are HKDF-derived from it, so a known or
 	// low-entropy secret allows an attacker to forge valid session cookies
 	// (full authentication bypass). Fail closed instead of booting insecurely.
-	if secretKey == "" || secretKey == "change-me" || isPlaceholderSecret(secretKey) {
-		zlog.Fatal().Msg("SECRET_KEY is unset or using a known placeholder value. Set a strong, random SECRET_KEY (32+ characters) before starting.")
-	}
-	if len(secretKey) < 16 {
-		zlog.Fatal().Msg("SECRET_KEY is too short. Use at least 16 characters (32+ recommended) of high-entropy randomness.")
-	}
+	requireStrongSecret("SECRET_KEY", secretKey)
 
 	// Ensure SECRET_KEY is stable and correctly sized for AES-256 (32 bytes)
 	// We use HKDF to derive two distinct keys from the single input secret.
@@ -207,6 +209,17 @@ func deriveSessionKeys(secretKey string) (authKey, blockKey []byte) {
 	}
 
 	return authKey, blockKey
+}
+
+// requireStrongSecret stops startup when a key-deriving secret is unset, a
+// known placeholder or too short; key derivation adds no entropy.
+func requireStrongSecret(name, secret string) {
+	if secret == "" || secret == "change-me" || isPlaceholderSecret(secret) {
+		zlog.Fatal().Msgf("%s is unset or using a known placeholder value. Set a strong, random %s (32+ characters) before starting.", name, name)
+	}
+	if len(secret) < 16 {
+		zlog.Fatal().Msgf("%s is too short. Use at least 16 characters (32+ recommended) of high-entropy randomness.", name)
+	}
 }
 
 // isPlaceholderSecret reports whether a secret is a documentation placeholder,

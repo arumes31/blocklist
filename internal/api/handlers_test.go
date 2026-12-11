@@ -51,6 +51,9 @@ func TestAPIHandler_RegisterRoutes_RequiresSudoForSensitiveAdminActions(t *testi
 		{name: "change permissions", method: http.MethodPost, path: "/admin_management/change_permissions"},
 		{name: "change status", method: http.MethodPost, path: "/admin_management/change_status"},
 		{name: "disclose TOTP QR", method: http.MethodGet, path: "/admin_management/get_qr/target"},
+		{name: "create API token", method: http.MethodPost, path: "/api/v1/settings/tokens"},
+		{name: "re-scope API token", method: http.MethodPost, path: "/api/v1/settings/tokens/1/permissions"},
+		{name: "revoke own API token", method: http.MethodDelete, path: "/api/v1/settings/tokens/1"},
 	}
 
 	for _, tt := range tests {
@@ -64,7 +67,7 @@ func TestAPIHandler_RegisterRoutes_RequiresSudoForSensitiveAdminActions(t *testi
 			admin := &models.AdminAccount{
 				Username:       "operator",
 				Role:           "admin",
-				Permissions:    "manage_admins",
+				Permissions:    "manage_admins,manage_api_tokens",
 				SessionVersion: 1,
 			}
 			pg.On("GetAdmin", "operator").Return(admin, nil)
@@ -80,7 +83,7 @@ func TestAPIHandler_RegisterRoutes_RequiresSudoForSensitiveAdminActions(t *testi
 				session.Set("username", "operator")
 				session.Set("client_ip", "127.0.0.1")
 				session.Set("role", "admin")
-				session.Set("permissions", "manage_admins")
+				session.Set("permissions", "manage_admins,manage_api_tokens")
 				session.Set("session_version", 1)
 				c.Next()
 			})

@@ -109,7 +109,16 @@ with persistent bind mounts.
    between the app and its dependencies, including the Redis health check. Store
    real values in a private, ignored Compose override or your deployment's secret
    manager, never in tracked files. A `.env` file alone does not replace hardcoded
-   Compose values: explicitly reference or pass each variable.
+   Compose values: explicitly reference or pass each variable. The Compose file
+   hands these four values to the containers as files under `/run/secrets`, not
+   as environment variables. The Redis password must not contain `"`, `\` or a
+   line break. Compose does not notice a changed secret value on its own: after
+   changing one, run `docker compose -f docker-compose.go.yml up -d --force-recreate`
+   so every container gets the new value (changing `POSTGRES_PASSWORD` this way
+   does not change the password inside an existing database).
+   PostgreSQL and Redis are unencrypted on the private Compose network: set
+   `POSTGRES_SSLMODE=require` (or stricter) for a remote database, and do not
+   expose Redis beyond the host without a TLS tunnel; the app has no Redis TLS option.
 3. For GeoIP downloads, configure your MaxMind account/license and writable GeoIP
    data directory. Country/city/ASN information depends on the available databases.
 4. Start the configured stack:
@@ -196,7 +205,8 @@ periodic GeoIP download schedule; plan that separately for a split-worker deploy
   **System audit logs** show authentication, access and configuration changes.
   Each has its own navigation entry, permissions and retention window.
 - **API reference:** embedded RapiDoc at `/docs`, with shared styling and stable
-  scrolling. The OpenAPI document is available at `/openapi.json`.
+  scrolling. The OpenAPI document is available at `/openapi.json` after sign-in
+  or with an API token.
 
 ### Dashboard and filtering
 
@@ -300,6 +310,16 @@ the latter is an administrative view, not an unrestricted class of token.
 Effective access is the intersection of a token's scopes and its owner's current
 permissions. Expiry, revocation, source-IP/CIDR restrictions and disabled-owner
 checks still apply. Recovery-admin tokens do not automatically gain every scope.
+
+New tokens expire after 90 days unless you choose another lifetime or **Never
+expires** when creating them (`expires_in_days` in the API, `0` for never).
+Creating, re-scoping and revoking a token require a recently verified browser
+session, like other sensitive changes. Changing or resetting the owner's password
+or authenticator revokes every token issued before that change: issue new tokens
+for integrations afterwards. Permission changes and disabling then re-enabling an
+account do not revoke tokens. Tokens
+created before migration `000021_api_token_session_version` keep their original
+(possibly unlimited) lifetime; the **Expires** column in Settings shows which.
 
 Upgrades preserve existing token hashes, scopes and restrictions, but reducing an
 owner's permissions or disabling that owner can interrupt an integration. Review
@@ -459,7 +479,10 @@ them. See [config.go](internal/config/config.go) for the complete list and
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions. | Must be set; insecure defaults and placeholders are rejected |
+| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults and placeholders are rejected |
+| `TOTP_ENCRYPTION_KEY` | Key for encrypting authenticator (TOTP) secrets in PostgreSQL (AES-256-GCM); same strength rules as `SECRET_KEY`. Set it to rotate `SECRET_KEY` independently. If the effective key changes, local accounts cannot sign in until an administrator resets their authenticator (or, for the recovery account, `admins.token` is cleared in the database). | `SECRET_KEY` |
+| `<NAME>_FILE` | For any text setting, read the value from this file instead of the variable (Docker/Kubernetes secrets), e.g. `SECRET_KEY_FILE`, `GUIPassword_FILE`, `REDIS_PASSWORD_FILE`. An unreadable file stops startup. | (unset) |
+| `POSTGRES_PASSWORD` | Password added to `POSTGRES_URL`/`POSTGRES_READ_URL` when the URL names a user without one; with `POSTGRES_PASSWORD_FILE` the password stays out of the environment. | (empty) |
 | `PORT` | Listening port | `5000` |
 | `REDIS_HOST` | Redis server hostname | `localhost` |
 | `REDIS_PORT` | Redis server port | `6379` |
@@ -645,6 +668,28 @@ the new image. CI uses GitHub's workflow token, not production credentials.
 Release instructions cover previous-image rollback tags, publication records and
 conservative package cleanup. Binary releases through GoReleaser remain separate.
 
+## Security notes for operators
+
+- **Authenticator secrets** are encrypted in PostgreSQL. Existing plaintext
+  secrets are encrypted at the first start of this version. Keep `SECRET_KEY`
+  (or `TOTP_ENCRYPTION_KEY`) in your backups' key escrow: a database restored
+  without it needs an authenticator reset for every local account. An older
+  image cannot read encrypted secrets, so an image rollback needs the same reset.
+- **Sign-in backoff:** five failed sign-ins for one account name start a 30-second
+  lock that doubles with each further failure, up to 15 minutes, and resets
+  after an hour without failures or a successful sign-in. Someone who knows an
+  account name can keep it locked; Entra sign-in and API tokens are unaffected.
+  Lock events appear in the system audit log as `LOGIN_THROTTLED`.
+- **Blocked addresses and the workspace:** a blocked address is refused before
+  authentication, except for sign-in, an already signed-in browser session from
+  that address, and `/api/v1/webhook` (which authenticates every request). An
+  operator whose own address gets blocked can therefore still sign in and lift
+  the block. To cut off a person, disable their account; blocking their address
+  does not end their session.
+- **Database account:** the app connects as the schema owner because it runs
+  migrations. All queries are parameterized, but there is no row-level security
+  or read-only role; restrict network access to PostgreSQL and encrypt backups.
+
 ## Upgrading
 
 1. Back up PostgreSQL and Redis and verify your restore procedure. Record the
@@ -656,7 +701,9 @@ conservative package cleanup. Binary releases through GoReleaser remain separate
    Migration `000019_account_labels` persists human-readable display names for
    provisioned Entra accounts across account deletion. Migration
    `000020_session_version_floor` tracks session versions for deleted accounts to prevent
-   session revival if an account username is recreated.
+   session revival if an account username is recreated. Migration
+   `000021_api_token_session_version` binds API tokens to their owner's credential
+   version, so later password or authenticator resets revoke them.
    The server applies pending migrations at startup.
 3. Check [retention limits](#event-and-system-audit-retention) **before deployment**:
    defaults retain three months of event logs and twelve months of system audit
@@ -664,7 +711,12 @@ conservative package cleanup. Binary releases through GoReleaser remain separate
 4. Keep Entra disabled until its registration, secret and roles are configured.
    After enabling it, test both normal sign-in and sensitive-action verification;
    retain a tested local recovery path.
-5. Check scoped integration tokens with their existing clients. Migrations preserve
+5. Token creation, re-scoping and revocation now need a recently verified browser
+   session, `/openapi.json` needs sign-in, and accounts created through the legacy
+   account API need a password of 12 to 72 bytes. Scripts relying on the old
+   behaviour must be adjusted. If you use the example Compose file, note that it
+   now passes secrets as files; your `.env` variables stay the same.
+6. Check scoped integration tokens with their existing clients. Migrations preserve
    their stored data, but owner role reductions and account disabling intentionally
    restrict access. Run disposable upgrade tests separately, not against production.
 
