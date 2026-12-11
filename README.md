@@ -721,6 +721,8 @@ conservative package cleanup. Binary releases through GoReleaser remain separate
    restrict access. Run disposable upgrade tests separately, not against production.
 
 An image rollback does not undo database migrations or restore deleted history.
+Redis data written by a newer Redis image cannot be read by an older one: to roll
+the Redis image back, restore the Redis backup taken before the upgrade.
 Older application images may not enforce disabled accounts. Removing identity
 migrations also removes Entra bindings; use a database backup and account-recovery
 plan rather than treating a down migration as a routine rollback. See
