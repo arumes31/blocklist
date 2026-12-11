@@ -39,7 +39,7 @@ func (p *PostgresRepository) ListLogs(ctx context.Context, filter models.LogFilt
 		clauses = append(clauses, fmt.Sprintf(" AND action = $%d", len(args)))
 	}
 	if filter.Query != "" {
-		args = append(args, "%"+filter.Query+"%")
+		args = append(args, "%"+likeEscaper.Replace(filter.Query)+"%")
 		clauses = append(clauses, fmt.Sprintf(
 			" AND (target ILIKE $%d OR reason ILIKE $%d OR target IN (SELECT username FROM account_labels WHERE label ILIKE $%d))",
 			len(args), len(args), len(args),

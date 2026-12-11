@@ -2,6 +2,8 @@ package config
 
 import (
 	"blocklist/internal/models"
+	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -61,9 +63,34 @@ type Config struct {
 	// required), "implicit" (TLS from the first byte, e.g. port 465) or
 	// "none" (explicit opt-out for a trusted local relay).
 	SMTPTLS string
+	// TOTPEncryptionKey encrypts authenticator secrets at rest; empty means
+	// SecretKey. Changing the effective key makes stored secrets unreadable.
+	TOTPEncryptionKey string
 }
 
 func Load() *Config {
+	cfg := load()
+	// POSTGRES_PASSWORD(_FILE) keeps the password out of the connection URL.
+	password := getEnv("POSTGRES_PASSWORD", "")
+	cfg.PostgresURL = withPassword(cfg.PostgresURL, password)
+	cfg.PostgresReadURL = withPassword(cfg.PostgresReadURL, password)
+	return cfg
+}
+
+// withPassword adds password to a postgres:// URL that names a user without one.
+func withPassword(rawURL, password string) string {
+	u, err := url.Parse(rawURL)
+	if password == "" || err != nil || u.User == nil {
+		return rawURL
+	}
+	if _, set := u.User.Password(); set {
+		return rawURL
+	}
+	u.User = url.UserPassword(u.User.Username(), password)
+	return u.String()
+}
+
+func load() *Config {
 	return &Config{
 		EntraEnabled:           getEnvBool("ENTRA_ENABLED", false),
 		EntraTenantID:          getEnv("ENTRA_TENANT_ID", ""),
@@ -120,6 +147,7 @@ func Load() *Config {
 		SMTPFrom:           getEnv("SMTP_FROM", ""),
 		SMTPTo:             getEnv("SMTP_TO", ""),
 		SMTPTLS:            strings.ToLower(strings.TrimSpace(getEnv("SMTP_TLS", "starttls"))),
+		TOTPEncryptionKey:  getEnv("TOTP_ENCRYPTION_KEY", ""),
 	}
 }
 
@@ -165,7 +193,17 @@ func getRetentionMonths(key string, fallback int) int {
 	return months
 }
 
+// getEnv reads key, or the file named by key_FILE (Docker/Kubernetes secrets),
+// which keeps a secret out of the process environment and `docker inspect`.
 func getEnv(key, fallback string) string {
+	if path := os.Getenv(key + "_FILE"); path != "" {
+		data, err := os.ReadFile(path) // #nosec G304 -- operator-supplied path
+		if err != nil {
+			// Falling back to a default here could start with an empty password.
+			log.Fatalf("reading %s_FILE: %v", key, err)
+		}
+		return strings.TrimSpace(string(data))
+	}
 	if value, ok := os.LookupEnv(key); ok && value != "" {
 		return strings.TrimSpace(value)
 	}

@@ -100,6 +100,10 @@ func main() {
 		zlog.Fatal().Err(err).Msg("Failed to bootstrap app")
 	}
 	defer a.Close()
+	// Seeds written before encryption at rest existed are encrypted now.
+	if err := a.PgRepo.EncryptStoredTOTPSeeds(); err != nil {
+		zlog.Fatal().Err(err).Msg("Failed to encrypt stored authenticator secrets; refusing to start")
+	}
 
 	// 4. Seed Admin User if missing
 	seedAdminUser(a, cfg)

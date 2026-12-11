@@ -58,17 +58,17 @@ func TestLegacyAccountCreationCompatibility(t *testing.T) {
 	}{
 		{
 			name: "old operator payload",
-			body: `{"username":"member","password":"old-pass","role":"operator",
+			body: `{"username":"member","password":"old-password","role":"operator",
 				"permissions":"gui_read,view_ips"}`,
 			status: 200, legacy: true, role: "operator", permissions: "gui_read,view_ips",
 		},
 		{
-			name: "old defaults", body: `{"username":"member","password":"old-pass"}`,
+			name: "old defaults", body: `{"username":"member","password":"old-password"}`,
 			status: 200, legacy: true, role: "operator", permissions: "gui_read",
 		},
 		{
 			name:   "old arbitrary label",
-			body:   `{"username":"member","password":"old-pass","role":"custom-operator","permissions":"gui_read"}`,
+			body:   `{"username":"member","password":"old-password","role":"custom-operator","permissions":"gui_read"}`,
 			status: 200, legacy: true, role: "custom-operator", permissions: "gui_read",
 		},
 		{
@@ -78,18 +78,19 @@ func TestLegacyAccountCreationCompatibility(t *testing.T) {
 		},
 		{
 			name:             "cannot grant extra permissions",
-			body:             `{"username":"member","password":"old-pass","permissions":"manage_roles"}`,
+			body:             `{"username":"member","password":"old-password","permissions":"manage_roles"}`,
 			actorPermissions: "gui_read,manage_admins", status: 403,
 		},
 		{
 			name:             "cannot grant implicit saved view rights",
-			body:             `{"username":"member","password":"old-pass","permissions":"gui_read,view_ips"}`,
+			body:             `{"username":"member","password":"old-password","permissions":"gui_read,view_ips"}`,
 			actorPermissions: "gui_read,view_ips,view_audit_logs,view_event_logs,manage_admins", status: 403,
 		},
-		{name: "cannot replace recovery admin", body: `{"username":"admin","password":"old-pass"}`, status: 400},
+		{name: "short password rejected", body: `{"username":"member","password":"short-pass"}`, status: 400},
+		{name: "cannot replace recovery admin", body: `{"username":"admin","password":"old-password"}`, status: 400},
 		{
 			name: "unknown permission rejected",
-			body: `{"username":"member","password":"old-pass","permissions":"superuser"}`, status: 400,
+			body: `{"username":"member","password":"old-password","permissions":"superuser"}`, status: 400,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -80,7 +80,9 @@ func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
 					}
 
 					owner, err := h.pgRepo.GetAdmin(token.Username)
-					if err != nil || owner == nil || owner.Disabled {
+					// A password or authenticator reset bumps the owner's
+					// session_version and revokes tokens issued before it.
+					if err != nil || owner == nil || owner.Disabled || token.SessionVersion < owner.SessionVersion {
 						c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Token owner is unavailable"})
 						return
 					}
@@ -501,6 +503,36 @@ func clearPendingAuth(session sessions.Session) {
 // timing matches a real (wrong-password) comparison, mitigating user enumeration.
 const dummyBcryptHash = "$2a$14$8SoUqALkURy/rkPRGnG8e.yDiNLVzjktsOA/SnEv7041dyo3nhaT6"
 
+// loginThrottle is the per-account sign-in backoff; it complements the
+// per-IP limiter, which distributed password spraying sidesteps.
+type loginThrottle interface {
+	LoginLocked(username string) bool
+	RecordLoginFailure(username string) time.Duration
+	ClearLoginFailures(username string)
+}
+
+// loginLocked answers a sign-in for an account in backoff. It runs before any
+// credential check and for unknown names too, so it reveals nothing.
+func (h *APIHandler) loginLocked(c *gin.Context, username string) bool {
+	throttle, ok := h.redisRepo.(loginThrottle)
+	if !ok || !throttle.LoginLocked(username) {
+		return false
+	}
+	h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Too many failed sign-in attempts. Try again later."})
+	return true
+}
+
+func (h *APIHandler) loginFailed(username string) {
+	throttle, ok := h.redisRepo.(loginThrottle)
+	if !ok {
+		return
+	}
+	if lock := throttle.RecordLoginFailure(username); lock > 0 {
+		zlog.Warn().Str("username", username).Dur("lock", lock).Msg("Sign-in locked after repeated failures")
+		_ = h.pgRepo.LogAction("system", "LOGIN_THROTTLED", "REDACTED", "Sign-in temporarily locked after repeated failures")
+	}
+}
+
 func (h *APIHandler) VerifyFirstFactor(c *gin.Context) {
 	username := c.PostForm("username")
 	password := c.PostForm("password")
@@ -515,8 +547,13 @@ func (h *APIHandler) VerifyFirstFactor(c *gin.Context) {
 		return
 	}
 
+	if h.loginLocked(c, username) {
+		return
+	}
+
 	admin, err := h.pgRepo.GetAdmin(username)
 	if err != nil || admin == nil || admin.Disabled || admin.AuthSource == "entra" {
+		h.loginFailed(username)
 		// Run a dummy bcrypt comparison (same cost as real hashes) so the
 		// response time for unknown usernames matches that of a wrong password,
 		// preventing username enumeration via timing.
@@ -528,6 +565,7 @@ func (h *APIHandler) VerifyFirstFactor(c *gin.Context) {
 
 	err = bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password))
 	if err != nil {
+		h.loginFailed(username)
 		_ = h.pgRepo.LogAction(username, "LOGIN_FAILURE", "REDACTED", "Invalid Password (Enumeration Protection)")
 		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Invalid credentials"})
 		return
@@ -610,6 +648,10 @@ func (h *APIHandler) Login(c *gin.Context) {
 
 	if h.cfg.DisableGUIAdminLogin && username == h.cfg.GUIAdmin {
 		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "GUIAdmin login is disabled"})
+		return
+	}
+
+	if h.loginLocked(c, username) {
 		return
 	}
 
@@ -763,6 +805,9 @@ func (h *APIHandler) Login(c *gin.Context) {
 			zlog.Error().Err(err).Msg("Failed to save session during login")
 		}
 
+		if throttle, ok := h.redisRepo.(loginThrottle); ok {
+			throttle.ClearLoginFailures(username)
+		}
 		_ = h.pgRepo.LogAction(username, "LOGIN_SUCCESS", "REDACTED", "")
 
 		c.Redirect(http.StatusFound, "/dashboard")
@@ -773,6 +818,7 @@ func (h *APIHandler) Login(c *gin.Context) {
 	clearPendingAuth(session)
 	_ = session.Save()
 
+	h.loginFailed(username)
 	_ = h.pgRepo.LogAction(username, "LOGIN_FAILURE", "REDACTED", "Invalid TOTP or Credentials")
 
 	h.renderHTML(c, http.StatusOK, "login.html", gin.H{
@@ -1013,6 +1059,22 @@ func (h *APIHandler) CreateAPIToken(c *gin.Context) {
 		}
 	}
 
+	// Tokens expire after 90 days unless the caller explicitly picks another
+	// lifetime; "0" is the explicit no-expiry choice.
+	days := 90
+	if raw := c.PostForm("expires_in_days"); raw != "" {
+		var err error
+		if days, err = strconv.Atoi(raw); err != nil || days < 0 || days > 3650 {
+			c.String(http.StatusBadRequest, "Token lifetime must be 0 (never) to 3650 days")
+			return
+		}
+	}
+	var expiresAt *string
+	if days > 0 {
+		at := time.Now().UTC().AddDate(0, 0, days).Format(time.RFC3339)
+		expiresAt = &at
+	}
+
 	// Generate random token using CSPRNG
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
@@ -1032,6 +1094,7 @@ func (h *APIHandler) CreateAPIToken(c *gin.Context) {
 		Role:        role,
 		Permissions: finalPerms,
 		AllowedIPs:  allowedIPs,
+		ExpiresAt:   expiresAt,
 	}
 
 	err := h.pgRepo.CreateAPIToken(token)

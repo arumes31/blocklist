@@ -94,6 +94,8 @@ type APIToken struct {
 	ExpiresAt   *string `json:"expires_at" db:"expires_at"`
 	LastUsed    *string `json:"last_used" db:"last_used"`
 	LastUsedIP  string  `json:"last_used_ip" db:"last_used_ip"`
+	// SessionVersion is the owner's credential version when the token was issued.
+	SessionVersion int `json:"-" db:"session_version"`
 }
 
 type SavedView struct {

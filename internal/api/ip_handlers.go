@@ -15,6 +15,7 @@ import (
 	"blocklist/internal/models"
 	"blocklist/internal/service"
 
+	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
 	zlog "github.com/rs/zerolog/log"
 )
@@ -69,18 +70,36 @@ func (h *APIHandler) isIPInCIDRs(ipStr string, cidrs string) bool {
 	return false
 }
 
+// blockCheckExempt keeps the management plane reachable from a blocked
+// address for authenticated callers only, so an operator whose own egress IP
+// gets blocked can still lift the block. Authentication is still enforced by
+// the routes themselves.
+func blockCheckExempt(c *gin.Context) bool {
+	if c.Request.URL.Path == "/api/v1/webhook" {
+		return true // the route authenticates every request
+	}
+	if _, ok := c.Get(sessions.DefaultKey); !ok {
+		return false
+	}
+	session := sessions.Default(c)
+	loggedIn, _ := session.Get("logged_in").(bool)
+	sessionIP, _ := session.Get("client_ip").(string)
+	return loggedIn && sessionIP == c.ClientIP()
+}
+
 func (h *APIHandler) BlockCheckMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		clientIP := c.ClientIP()
 
-		// Bypass block check for login page and static assets to avoid lockout
+		// Bypass block check for sign-in and static assets to avoid lockout
 		path := c.Request.URL.Path
-		if path == "/login" || strings.HasPrefix(path, "/static") || strings.HasPrefix(path, "/js") || strings.HasPrefix(path, "/cd") {
+		if path == "/login" || strings.HasPrefix(path, "/login/") || strings.HasPrefix(path, "/auth/entra/") ||
+			strings.HasPrefix(path, "/static") || strings.HasPrefix(path, "/js") || strings.HasPrefix(path, "/cd") {
 			c.Next()
 			return
 		}
 
-		if h.ipService.IsBlocked(clientIP) {
+		if h.ipService.IsBlocked(clientIP) && !blockCheckExempt(c) {
 			zlog.Warn().Str("path", path).Msg("Blocked IP attempted access")
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": "Your IP has been blocked due to security policies.",
