@@ -89,7 +89,8 @@ func (p *PostgresRepository) GetAdmin(username string) (*models.AdminAccount, er
 		return nil, err
 	}
 	if admin.Token, err = p.openSeed(admin.Token); err != nil {
-		return nil, err
+		zlog.Error().Err(err).Str("username", username).Msg("Sign-in with this authenticator is impossible until it is reset")
+		admin.Token = unreadableSeed
 	}
 	return &admin, nil
 }
@@ -248,20 +249,41 @@ func (p *PostgresRepository) DeleteAdmin(username string) error {
 func (p *PostgresRepository) GetAllAdmins() ([]models.AdminAccount, error) {
 	var admins []models.AdminAccount
 	err := p.db.Select(&admins, adminSelect+" ORDER BY a.username")
-	// Listings never need a usable seed; Token stays as stored (encrypted) and
-	// only tells whether an authenticator is enrolled.
+	// Listings never need a usable seed; Token only tells whether an
+	// authenticator is enrolled.
+	for i := range admins {
+		if admins[i].Token != "" {
+			admins[i].Token = unreadableSeed
+		}
+	}
 	return admins, err
 }
 
 func (p *PostgresRepository) CreateAPIToken(token models.APIToken) error {
-	_, err := p.db.NamedExec("INSERT INTO api_tokens (token_hash, name, username, role, permissions, allowed_ips, expires_at, session_version) VALUES (:token_hash, :name, :username, :role, :permissions, :allowed_ips, :expires_at, COALESCE((SELECT session_version FROM admins WHERE username = :username), 0))", token)
-	return err
+	// FOR SHARE waits for a concurrent change of the owner's session_version,
+	// so the token is never issued at a version that change has moved past.
+	result, err := p.db.NamedExec(`INSERT INTO api_tokens
+			(token_hash, name, username, role, permissions, allowed_ips, expires_at, session_version)
+		SELECT :token_hash, :name, :username, :role, :permissions, :allowed_ips, :expires_at, session_version
+		FROM admins WHERE username = :username FOR SHARE`, token)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count != 1 {
+		return errors.Join(err, errors.New("token owner does not exist"))
+	}
+	return nil
 }
 
 // GetAPITokenByHash lookups a token by its SHA256 hash
 func (p *PostgresRepository) GetAPITokenByHash(hash string) (*models.APIToken, error) {
 	var token models.APIToken
-	err := p.db.Get(&token, "SELECT id, token_hash, name, username, role, permissions, allowed_ips, created_at, expires_at, last_used, last_used_ip, session_version FROM api_tokens WHERE token_hash = $1", hash)
+	// Both versions come from one statement, so a concurrent status or
+	// permission change (which moves them together) cannot be seen half-done.
+	err := p.db.Get(&token, `SELECT t.id, t.token_hash, t.name, t.username, t.role, t.permissions, t.allowed_ips,
+			t.created_at, t.expires_at, t.last_used, t.last_used_ip, t.session_version,
+			a.session_version AS owner_session_version
+		FROM api_tokens t JOIN admins a ON a.username = t.username WHERE t.token_hash = $1`, hash)
 	if err != nil {
 		return nil, err
 	}

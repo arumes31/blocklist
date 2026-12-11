@@ -38,8 +38,8 @@ func (r *RedisRepository) RecordLoginFailure(username string) time.Duration {
 	}
 	r.client.Expire(r.ctx, key, loginFailureWindow)
 	lock := loginLockFor(failures)
-	if lock > 0 {
-		r.client.Set(r.ctx, "login_lock:"+username, 1, lock)
+	if lock == 0 || r.client.Set(r.ctx, "login_lock:"+username, 1, lock).Err() != nil {
+		return 0
 	}
 	return lock
 }

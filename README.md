@@ -111,7 +111,11 @@ with persistent bind mounts.
    manager, never in tracked files. A `.env` file alone does not replace hardcoded
    Compose values: explicitly reference or pass each variable. The Compose file
    hands these four values to the containers as files under `/run/secrets`, not
-   as environment variables. The Redis password must not contain `"` or `\`.
+   as environment variables. The Redis password must not contain `"`, `\` or a
+   line break. Compose does not notice a changed secret value on its own: after
+   changing one, run `docker compose -f docker-compose.go.yml up -d --force-recreate`
+   so every container gets the new value (changing `POSTGRES_PASSWORD` this way
+   does not change the password inside an existing database).
    PostgreSQL and Redis are unencrypted on the private Compose network: set
    `POSTGRES_SSLMODE=require` (or stricter) for a remote database, and do not
    expose Redis beyond the host without a TLS tunnel; the app has no Redis TLS option.
@@ -476,7 +480,7 @@ them. See [config.go](internal/config/config.go) for the complete list and
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults and placeholders are rejected |
-| `TOTP_ENCRYPTION_KEY` | Key for encrypting authenticator (TOTP) secrets in PostgreSQL (AES-256-GCM). Set it to rotate `SECRET_KEY` independently. If the effective key changes, local accounts cannot sign in until their authenticator is reset. | `SECRET_KEY` |
+| `TOTP_ENCRYPTION_KEY` | Key for encrypting authenticator (TOTP) secrets in PostgreSQL (AES-256-GCM); same strength rules as `SECRET_KEY`. Set it to rotate `SECRET_KEY` independently. If the effective key changes, local accounts cannot sign in until an administrator resets their authenticator (or, for the recovery account, `admins.token` is cleared in the database). | `SECRET_KEY` |
 | `<NAME>_FILE` | For any text setting, read the value from this file instead of the variable (Docker/Kubernetes secrets), e.g. `SECRET_KEY_FILE`, `GUIPassword_FILE`, `REDIS_PASSWORD_FILE`. An unreadable file stops startup. | (unset) |
 | `POSTGRES_PASSWORD` | Password added to `POSTGRES_URL`/`POSTGRES_READ_URL` when the URL names a user without one; with `POSTGRES_PASSWORD_FILE` the password stays out of the environment. | (empty) |
 | `PORT` | Listening port | `5000` |

@@ -22,6 +22,13 @@ const keepTokensCurrent = `UPDATE api_tokens SET session_version = session_versi
 // and can never start with it.
 const sealedSeedPrefix = "enc:v1:"
 
+// unreadableSeed stands in for a seed that cannot be decrypted. It is not
+// empty, so the account does not look unenrolled (which would start a new
+// enrollment and bypass the second factor), and it is not valid base32, so no
+// code can ever validate against it. The account stays manageable, and an
+// administrator can reset its authenticator.
+const unreadableSeed = "!unreadable"
+
 var errSeedUnreadable = errors.New("stored authenticator secret cannot be decrypted with the configured key")
 
 // SetTOTPKey turns on AES-256-GCM encryption of TOTP seeds at rest, with a
@@ -49,8 +56,7 @@ func (p *PostgresRepository) sealSeed(seed string) string {
 }
 
 // openSeed returns the plaintext seed. An unreadable seed is an error, never
-// an empty string: an empty seed means "not enrolled" and would start a new
-// enrollment, bypassing the second factor.
+// an empty string; callers substitute unreadableSeed.
 func (p *PostgresRepository) openSeed(stored string) (string, error) {
 	if !strings.HasPrefix(stored, sealedSeedPrefix) {
 		return stored, nil // not enrolled, or a plaintext seed from an older version

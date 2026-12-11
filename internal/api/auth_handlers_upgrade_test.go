@@ -126,7 +126,7 @@ func TestAPIHandler_UpgradeTokenCompatibility(t *testing.T) {
 		// The upgrade binds each existing token to its owner's current
 		// credential version, so it keeps working until the next reset.
 		require.Positive(t, owner.SessionVersion)
-		before.SessionVersion = owner.SessionVersion
+		before.SessionVersion, before.OwnerSessionVersion = owner.SessionVersion, owner.SessionVersion
 		require.Equal(t, before, *after, "upgrade must preserve every token column: %s", name)
 		require.Equal(t, string(passwordHash), owner.PasswordHash)
 		require.Equal(t, "preserved-mfa", owner.Token)

@@ -27,7 +27,7 @@ func TestAPITokenRevokedByOwnerCredentialReset(t *testing.T) {
 				Username: "member", AuthSource: "local", Permissions: "view_ips", SessionVersion: 2,
 			}, nil)
 			pg.On("GetAPITokenByHash", mock.Anything).Return(&models.APIToken{
-				Username: "member", Permissions: "view_ips", SessionVersion: tc.tokenVersion,
+				Username: "member", Permissions: "view_ips", SessionVersion: tc.tokenVersion, OwnerSessionVersion: 2,
 			}, nil)
 			pg.On("UpdateTokenLastUsed", mock.Anything, mock.Anything).Return(nil).Maybe()
 

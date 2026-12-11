@@ -15,7 +15,8 @@ services:
       # REDIS_PASSWORD): export them or put them in an untracked .env file.
       # Generate SECRET_KEY with e.g. `openssl rand -base64 48`. They reach the
       # containers as files under /run/secrets (see `secrets:` below), not as
-      # environment variables, so `docker inspect` does not show them.
+      # environment variables, so `docker inspect` does not show them. After
+      # changing one, recreate the containers: `up -d --force-recreate`.
       # Use sslmode=require (or verify-full) when PostgreSQL is on another host.
       POSTGRES_URL: "postgres://postgres@postgres:5432/blocklist?sslmode=${POSTGRES_SSLMODE:-disable}"
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -65,7 +66,7 @@ services:
     image: "redis:8.10.3-alpine@sha256:21090af93f8324db2f0f0f4f38a7c60369d47d917e000c3423d89d2ae2883537"
     # The password is read from the secret file and passed as configuration on
     # stdin, so it is in neither the environment nor the command line. It must
-    # not contain a double quote or a backslash.
+    # not contain a double quote, a backslash or a line break.
     command: ["sh", "-c", "printf 'requirepass \"%s\"\\n' \"$$(cat /run/secrets/redis_password)\" | exec redis-server - --appendonly yes"]
     secrets: [redis_password]
     volumes:

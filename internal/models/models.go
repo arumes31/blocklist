@@ -96,7 +96,14 @@ type APIToken struct {
 	LastUsedIP  string  `json:"last_used_ip" db:"last_used_ip"`
 	// SessionVersion is the owner's credential version when the token was issued.
 	SessionVersion int `json:"-" db:"session_version"`
+	// OwnerSessionVersion is the owner's version read together with the token
+	// (GetAPITokenByHash only). A token behind it has been revoked.
+	OwnerSessionVersion int `json:"-" db:"owner_session_version"`
 }
+
+// Revoked reports whether the owner's credentials were reset after the token
+// was issued.
+func (t APIToken) Revoked() bool { return t.SessionVersion < t.OwnerSessionVersion }
 
 type SavedView struct {
 	ID        int    `json:"id" db:"id"`

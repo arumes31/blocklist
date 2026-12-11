@@ -69,11 +69,21 @@ func TestTOTPSeedsEncryptedAtRestAndTokensBoundToCredentialVersion(t *testing.T)
 	require.NoError(t, err)
 	require.Equal(t, seed, enrolled.Token)
 
-	// With the wrong key the account must be unreadable, not "unenrolled".
+	// With the wrong key the account stays manageable and enrolled, but its
+	// seed is unusable; clearing it (an authenticator reset) still works.
 	require.NoError(t, repo.SetTOTPKey("a-different-secret-key-for-tests"))
-	_, err = repo.GetAdmin("legacy")
-	require.ErrorIs(t, err, errSeedUnreadable)
+	locked, err := repo.GetAdmin("unenrolled")
+	require.NoError(t, err)
+	require.Equal(t, unreadableSeed, locked.Token)
+	require.ErrorIs(t, repo.EnrollAdminToken("unenrolled", seed, locked.SessionVersion), ErrEnrollmentStale)
+	require.NoError(t, repo.UpdateAdminToken("unenrolled", ""))
+	require.Empty(t, stored("unenrolled"))
 	require.NoError(t, repo.SetTOTPKey("synthetic-secret-key-for-tests"))
+	all, err := repo.GetAllAdmins()
+	require.NoError(t, err)
+	for _, account := range all {
+		require.NotContains(t, account.Token, seed, "listings must not carry seeds")
+	}
 
 	// A token records its owner's credential version; a password change moves
 	// the owner past it.
@@ -87,8 +97,11 @@ func TestTOTPSeedsEncryptedAtRestAndTokensBoundToCredentialVersion(t *testing.T)
 		require.NoError(t, err)
 		owner, err := repo.GetAdmin("legacy")
 		require.NoError(t, err)
+		require.Equal(t, owner.SessionVersion, token.OwnerSessionVersion)
+		require.Equal(t, token.SessionVersion < owner.SessionVersion, token.Revoked())
 		return token.SessionVersion, owner.SessionVersion
 	}
+	require.Error(t, repo.CreateAPIToken(models.APIToken{TokenHash: "hash-2", Name: "orphan", Username: "nobody"}))
 	// A permission change ends sessions but keeps tokens (their scope is
 	// bounded by the owner's live permissions instead).
 	require.NoError(t, repo.UpdateAdminPermissions("legacy", "gui_read"))

@@ -82,7 +82,7 @@ func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
 					owner, err := h.pgRepo.GetAdmin(token.Username)
 					// A password or authenticator reset bumps the owner's
 					// session_version and revokes tokens issued before it.
-					if err != nil || owner == nil || owner.Disabled || token.SessionVersion < owner.SessionVersion {
+					if err != nil || owner == nil || owner.Disabled || token.Revoked() {
 						c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Token owner is unavailable"})
 						return
 					}
