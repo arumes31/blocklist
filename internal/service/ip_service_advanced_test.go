@@ -232,13 +232,13 @@ func TestBulkBlock_EdgeCases(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("EmptyList", func(t *testing.T) {
-		err := svc.BulkBlock(ctx, []string{}, "spam", "admin", "127.0.0.1", false, 0)
+		_, err := svc.BulkBlock(ctx, []string{}, "spam", "admin", "127.0.0.1", false, 0)
 		assert.NoError(t, err)
 	})
 
 	t.Run("InvalidIPs", func(t *testing.T) {
 		// Should skip invalid IPs without error
-		err := svc.BulkBlock(ctx, []string{"invalid", "not-an-ip", "999.999.999.999"}, "spam", "admin", "127.0.0.1", false, 0)
+		_, err := svc.BulkBlock(ctx, []string{"invalid", "not-an-ip", "999.999.999.999"}, "spam", "admin", "127.0.0.1", false, 0)
 		assert.NoError(t, err)
 
 		// Verify none were blocked
@@ -247,7 +247,7 @@ func TestBulkBlock_EdgeCases(t *testing.T) {
 
 	t.Run("MixedValidInvalid", func(t *testing.T) {
 		ips := []string{"1.2.3.4", "invalid", "5.6.7.8"}
-		err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 0)
+		_, err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 0)
 		assert.NoError(t, err)
 
 		// Valid IPs should be blocked
@@ -257,7 +257,7 @@ func TestBulkBlock_EdgeCases(t *testing.T) {
 
 	t.Run("WithTTL", func(t *testing.T) {
 		ips := []string{"11.0.0.1"}
-		err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 3600) // 1 hour TTL
+		_, err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 3600) // 1 hour TTL
 		assert.NoError(t, err)
 
 		entry, _ := svc.redisRepo.GetIPEntry("11.0.0.1")
@@ -270,7 +270,7 @@ func TestBulkBlock_EdgeCases(t *testing.T) {
 
 	t.Run("PersistentBlocks", func(t *testing.T) {
 		ips := []string{"20.0.0.1"}
-		err := svc.BulkBlock(ctx, ips, "malware", "admin", "127.0.0.1", true, 0)
+		_, err := svc.BulkBlock(ctx, ips, "malware", "admin", "127.0.0.1", true, 0)
 		assert.NoError(t, err)
 
 		entry, _ := svc.redisRepo.GetIPEntry("20.0.0.1")
@@ -285,7 +285,7 @@ func TestBulkBlock_EdgeCases(t *testing.T) {
 			ips[i] = "100." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256) + ".1"
 		}
 
-		err := svc.BulkBlock(ctx, ips, "bulk_spam", "admin", "127.0.0.1", false, 0)
+		_, err := svc.BulkBlock(ctx, ips, "bulk_spam", "admin", "127.0.0.1", false, 0)
 		assert.NoError(t, err)
 
 		// Verify a sample are blocked
@@ -302,7 +302,7 @@ func TestBulkUnblock_EdgeCases(t *testing.T) {
 
 	// Setup: Block some IPs first
 	blockIPs := []string{"1.2.3.4", "5.6.7.8", "9.10.11.12"}
-	err := svc.BulkBlock(ctx, blockIPs, "spam", "admin", "127.0.0.1", false, 0)
+	_, err := svc.BulkBlock(ctx, blockIPs, "spam", "admin", "127.0.0.1", false, 0)
 	assert.NoError(t, err)
 
 	t.Run("EmptyList", func(t *testing.T) {
@@ -338,7 +338,7 @@ func TestBulkUnblock_EdgeCases(t *testing.T) {
 			ips[i] = "150." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256) + ".1"
 		}
 
-		err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 0)
+		_, err := svc.BulkBlock(ctx, ips, "spam", "admin", "127.0.0.1", false, 0)
 		assert.NoError(t, err)
 		err = svc.BulkUnblock(ctx, ips, "admin")
 		assert.NoError(t, err)

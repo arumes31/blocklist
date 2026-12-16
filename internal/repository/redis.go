@@ -64,11 +64,19 @@ func (r *RedisRepository) GetBlockedIPs() (map[string]models.IPEntry, error) {
 	ips := make(map[string]models.IPEntry)
 	for k, v := range res {
 		var entry models.IPEntry
-		if err := sonic.UnmarshalString(v, &entry); err == nil {
+		if err := sonic.UnmarshalString(v, &entry); err == nil && !blockExpired(entry.ExpiresAt) {
 			ips[k] = entry
 		}
 	}
 	return ips, nil
+}
+
+// blockExpired reports whether a block's expiry has passed. The cleanup job
+// removes such records only every 15 minutes, so readers skip them meanwhile.
+// An empty or unreadable expiry counts as live.
+func blockExpired(expiresAt string) bool {
+	exp, err := time.Parse("2006-01-02 15:04:05 UTC", expiresAt)
+	return err == nil && time.Now().After(exp)
 }
 
 // GetBlockedIPKeys returns the same entries as GetBlockedIPs without retaining
@@ -89,7 +97,7 @@ func blockedIPKeys(records map[string]string) []string {
 	for ip, data := range records {
 		// Reuse the decode target, but never carry fields between records.
 		entry = models.IPEntry{}
-		if err := sonic.UnmarshalString(data, &entry); err == nil {
+		if err := sonic.UnmarshalString(data, &entry); err == nil && !blockExpired(entry.ExpiresAt) {
 			ips = append(ips, ip)
 		}
 	}
@@ -224,20 +232,45 @@ func (r *RedisRepository) ZRangeArgsWithScores(ctx context.Context, args redis.Z
 func (r *RedisRepository) IncrHourBucket(ts time.Time, delta int64) error {
 	key := fmt.Sprintf("stats:hour:%s", ts.UTC().Format("2006010215"))
 	_ = r.client.IncrBy(r.ctx, "stats:total_ever", delta) // Also increment global total
-	return r.client.IncrBy(r.ctx, key, delta).Err()
-}
-func (r *RedisRepository) IncrDayBucket(ts time.Time, delta int64) error {
-	key := fmt.Sprintf("stats:day:%s", ts.UTC().Format("20060102"))
-	return r.client.IncrBy(r.ctx, key, delta).Err()
+	err := r.client.IncrBy(r.ctx, key, delta).Err()
+	_ = r.client.Expire(r.ctx, key, statsBucketTTL)
+	return err
 }
 
+// statsBucketTTL outlives every read of an hour or day bucket, so old buckets
+// do not pile up in Redis.
+const statsBucketTTL = 7 * 24 * time.Hour
+
+func (r *RedisRepository) IncrDayBucket(ts time.Time, delta int64) error {
+	key := fmt.Sprintf("stats:day:%s", ts.UTC().Format("20060102"))
+	err := r.client.IncrBy(r.ctx, key, delta).Err()
+	_ = r.client.Expire(r.ctx, key, statsBucketTTL)
+	return err
+}
+
+// CountLastHour estimates blocks in the last 60 minutes: the current hour
+// bucket plus the share of the previous bucket still inside the window.
+// shortcut: assumes blocks were spread evenly over the previous hour; count
+// per-minute buckets if an exact figure is ever needed.
 func (r *RedisRepository) CountLastHour() (int, error) {
 	now := time.Now().UTC()
-	v, e := r.client.Get(r.ctx, fmt.Sprintf("stats:hour:%s", now.Format("2006010215"))).Int()
-	if e == redis.Nil {
-		return 0, nil
+	bucket := func(t time.Time) (int, error) {
+		v, e := r.client.Get(r.ctx, fmt.Sprintf("stats:hour:%s", t.Format("2006010215"))).Int()
+		if e == redis.Nil {
+			return 0, nil
+		}
+		return v, e
 	}
-	return v, e
+	cur, err := bucket(now)
+	if err != nil {
+		return 0, err
+	}
+	prev, err := bucket(now.Add(-time.Hour))
+	if err != nil {
+		return 0, err
+	}
+	elapsed := now.Sub(now.Truncate(time.Hour))
+	return cur + int(float64(prev)*(1-elapsed.Seconds()/3600)), nil
 }
 
 func (r *RedisRepository) CountLastDay() (int, error) {
@@ -651,6 +684,7 @@ local newExp = ARGV[4]
 local count = (#ARGV - 4) / 2
 
 local applied = 0
+local done = {}
 for i = 1, count do
     local ip = ARGV[4 + (i-1)*2 + 1]
     local entry = ARGV[4 + (i-1)*2 + 2]
@@ -659,15 +693,18 @@ for i = 1, count do
         redis.call('ZADD', 'ips_by_ts', ts, ip)
         redis.call('HINCRBY', 'ips_ban_counts', ip, 1)
         applied = applied + 1
+        done[applied] = ip
     end
 end
 
 if applied > 0 then
     redis.call('INCRBY', hourBucket, applied)
     redis.call('INCRBY', dayBucket, applied)
+    redis.call('EXPIRE', hourBucket, 604800)
+    redis.call('EXPIRE', dayBucket, 604800)
     redis.call('INCRBY', 'stats:total_ever', applied)
 end
-return applied
+return done
 `
 
 var bulkUnblockAtomicScript = `
@@ -720,13 +757,14 @@ func (r *RedisRepository) ExecUnblockAtomic(ip string) error {
 // ExecBulkBlockAtomic executes atomic block writes for multiple IPs using a
 // single Lua script. All entries share one expiry; an address whose existing
 // block lasts longer is left unchanged.
-func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPEntry, now time.Time) error {
+// It returns the addresses the script actually wrote.
+func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPEntry, now time.Time) ([]string, error) {
 	defer r.trackDuration("ExecBulkBlockAtomic", time.Now())
 	if len(ips) != len(entries) {
-		return fmt.Errorf("length mismatch: ips (%d) != entries (%d)", len(ips), len(entries))
+		return nil, fmt.Errorf("length mismatch: ips (%d) != entries (%d)", len(ips), len(entries))
 	}
 	if len(ips) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	hourKey := fmt.Sprintf("stats:hour:%s", now.UTC().Format("2006010215"))
@@ -741,17 +779,17 @@ func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPE
 
 	for i, ip := range ips {
 		if entries[i].ExpiresAt != entries[0].ExpiresAt {
-			return fmt.Errorf("bulk block entries must share one expiry")
+			return nil, fmt.Errorf("bulk block entries must share one expiry")
 		}
 		data, err := sonic.Marshal(entries[i])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		args[4+i*2] = ip
 		args[4+i*2+1] = string(data)
 	}
 
-	return r.client.Eval(r.ctx, bulkBlockAtomicScript, []string{}, args...).Err()
+	return r.client.Eval(r.ctx, bulkBlockAtomicScript, []string{}, args...).StringSlice()
 }
 
 // ExecBulkUnblockAtomic executes atomic unblocks for multiple IPs using a single Lua script

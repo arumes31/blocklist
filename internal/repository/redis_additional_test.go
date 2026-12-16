@@ -222,7 +222,7 @@ func TestRedisRepository_AdditionalCoverage(t *testing.T) {
 		}
 		now := time.Now().UTC()
 
-		err := repo.ExecBulkBlockAtomic(ips, entries, now)
+		_, err := repo.ExecBulkBlockAtomic(ips, entries, now)
 		assert.NoError(t, err)
 
 		c1, _ := repo.GetTrueRedisCount()

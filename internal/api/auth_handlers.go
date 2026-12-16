@@ -185,6 +185,7 @@ func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
 		}
 
 		c.Set("username", username)
+		c.Set("session_account", admin) // SessionCheckMiddleware reuses this lookup
 
 		// Resolve from the primary database on every request; role revocation
 		// must not wait for a session cache or a read replica to catch up.
@@ -307,13 +308,22 @@ func (h *APIHandler) SessionCheckMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		admin, err := h.pgRepo.GetAdmin(username.(string))
-		if err != nil || admin == nil || admin.Disabled {
-			session.Clear()
-			_ = session.Save()
-			c.Redirect(http.StatusFound, "/login")
-			c.Abort()
-			return
+		// AuthMiddleware already loaded this session's account; a Bearer or
+		// Basic request did not, so load the session's own account then.
+		var admin *models.AdminAccount
+		if cached, ok := c.Get("session_account"); ok {
+			admin, _ = cached.(*models.AdminAccount)
+		}
+		if admin == nil || admin.Username != username.(string) {
+			var err error
+			admin, err = h.pgRepo.GetAdmin(username.(string))
+			if err != nil || admin == nil || admin.Disabled {
+				session.Clear()
+				_ = session.Save()
+				c.Redirect(http.StatusFound, "/login")
+				c.Abort()
+				return
+			}
 		}
 
 		if admin.SessionVersion > sVersion.(int) {
@@ -1119,8 +1129,10 @@ func (h *APIHandler) DeleteAPIToken(c *gin.Context) {
 		return
 	}
 
-	_ = h.pgRepo.DeleteAPIToken(id, username)
-	_ = h.pgRepo.LogAction(username, "DELETE_TOKEN", strconv.Itoa(id), "API Token deleted")
+	// Log only a real deletion: the id may not exist or belong to someone else.
+	if err := h.pgRepo.DeleteAPIToken(id, username); err == nil {
+		_ = h.pgRepo.LogAction(username, "DELETE_TOKEN", strconv.Itoa(id), "API Token deleted")
+	}
 	c.Status(http.StatusOK)
 }
 
@@ -1148,7 +1160,13 @@ func (h *APIHandler) UpdateAPITokenPermissions(c *gin.Context) {
 	finalPerms := ""
 	if req.Permissions != "" {
 		if username == h.cfg.GUIAdmin && !c.GetBool("token_auth") {
-			finalPerms = req.Permissions
+			// Stored scopes must be known permission keys, as on creation.
+			normalized, err := models.NormalizePermissions(req.Permissions)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+				return
+			}
+			finalPerms = normalized
 		} else {
 			var err error
 			finalPerms, err = h.validatePermissionSubset(req.Permissions, userPerms)

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -216,10 +217,6 @@ func (h *APIHandler) handleWebhookUnban(c *gin.Context, data webhookRequest, use
 		return
 	}
 
-	if h.pgRepo != nil {
-		_ = h.pgRepo.LogAction(addedBy, "UNBLOCK", data.IP, "webhook unban")
-	}
-
 	if h.hub != nil {
 		h.hub.BroadcastEvent("unblock", map[string]interface{}{"ip": data.IP})
 	}
@@ -273,6 +270,11 @@ func (h *APIHandler) handleWebhookWhitelistIn(c *gin.Context, list models.Whitel
 		return
 	}
 	if refreshed {
+		if h.pgRepo != nil {
+			if err := h.pgRepo.LogAction(addedBy, list.AddAction, data.IP, "refreshed "+entry.Reason); err != nil {
+				zlog.Error().Err(err).Str("ip", data.IP).Msg("Failed to record webhook whitelist refresh in the audit log")
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{"status": "IP whitelist refreshed", "ip": data.IP, "expires_at": entry.ExpiresAt})
 		return
 	}
@@ -326,18 +328,34 @@ func (h *APIHandler) AddOutboundWebhook(c *gin.Context) {
 		return
 	}
 
-	err := h.pgRepo.CreateOutboundWebhook(wh)
+	// The returned row needs the real id, or its delete button targets nothing.
+	id, err := h.pgRepo.CreateOutboundWebhook(wh)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "failed to add webhook")
 		return
 	}
+	wh.ID = id
+	// The id, not the URL: a URL may carry a secret, and audit readers need not see webhooks.
+	_ = h.pgRepo.LogAction(c.GetString("username"), "CREATE_WEBHOOK", strconv.Itoa(id), wh.Events)
 
 	// Return table row for HTMX
 	h.renderHTML(c, http.StatusOK, "settings.html", gin.H{"webhooks": []models.OutboundWebhook{wh}, "show_webhooks": true})
 }
 
 func (h *APIHandler) DeleteOutboundWebhook(c *gin.Context) {
-	id, _ := strconv.Atoi(c.Param("id"))
-	_ = h.pgRepo.DeleteOutboundWebhook(id)
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil || id <= 0 {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	if err := h.pgRepo.DeleteOutboundWebhook(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.Status(http.StatusNotFound) // nothing deleted, so nothing to audit
+			return
+		}
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	_ = h.pgRepo.LogAction(c.GetString("username"), "DELETE_WEBHOOK", strconv.Itoa(id), "")
 	c.Status(http.StatusOK)
 }

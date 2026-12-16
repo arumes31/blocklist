@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,10 +37,12 @@ const maxFilterScanPerPage = 20000
 type IPService struct {
 	redisRepo      *repository.RedisRepository
 	pgRepo         *repository.PostgresRepository
+	audit          auditLog // pgRepo when set; a separate field so tests can observe audit writes
 	webhookService *WebhookService
 	mailService    *MailService
 	accountLabels  *AccountLabels
 	blockedRanges  []netip.Prefix
+	geoMu          sync.RWMutex // guards geoipReader and asnReader: a reload closes readers lookups may be using
 	geoipReader    *geoip2.Reader
 	asnReader      *geoip2.Reader
 	fqdnCache      map[string]fqdnResolution
@@ -131,7 +134,52 @@ func NewIPService(cfg *config.Config, rRepo *repository.RedisRepository, pgRepo 
 		fqdnCache:     make(map[string]fqdnResolution),
 		ptrCache:      make(map[netip.Addr]ptrResolution),
 	}
+	if pgRepo != nil {
+		svc.audit = pgRepo
+	}
 	return svc
+}
+
+// auditLog is the audit-writing part of the Postgres repository.
+type auditLog interface {
+	LogAction(actor, action, target, reason string) error
+	BulkLogAction(actor, action string, ips []string, reason string) error
+}
+
+func (s *IPService) logAction(actor, action, target, reason string) {
+	if s.audit != nil {
+		logAuditFailure(s.audit.LogAction(actor, action, target, reason), action)
+	}
+}
+
+func (s *IPService) bulkLogAction(actor, action string, ips []string, reason string) {
+	if s.audit != nil {
+		logAuditFailure(s.audit.BulkLogAction(actor, action, ips, reason), action)
+	}
+}
+
+// notifyEvent tells outbound webhooks about an enforced block or unblock.
+func (s *IPService) notifyEvent(ctx context.Context, event, ip string, entry *models.IPEntry, actor string) {
+	if s.webhookService == nil {
+		return
+	}
+	payload := map[string]interface{}{
+		"event":     event,
+		"ip":        ip,
+		"actor":     actor,
+		"timestamp": time.Now().UTC().Format(time.RFC3339),
+	}
+	geo := s.GetGeoIP(ip)
+	if entry != nil {
+		payload["reason"] = entry.Reason
+		payload["expires_at"] = entry.ExpiresAt
+		geo = entry.Geolocation
+	}
+	country := ""
+	if geo != nil {
+		country = geo.Country
+	}
+	s.webhookService.Notify(ctx, event, country, payload)
 }
 
 func (s *IPService) SetWebhookService(wh *WebhookService) {
@@ -163,12 +211,11 @@ func (s *IPService) triggerExcludedAlert(ctx context.Context, ip string, reason 
 			"rule_reason":    entry.Reason,
 			"timestamp":      time.Now().UTC().Format(time.RFC3339),
 		}
-		data, _ := sonic.Marshal(payload)
 		country := ""
 		if geo := s.GetGeoIP(ip); geo != nil {
 			country = geo.Country
 		}
-		s.webhookService.Notify(ctx, "excluded_block_attempt", country, string(data))
+		s.webhookService.Notify(ctx, "excluded_block_attempt", country, payload)
 	}
 
 	// 2. Email Alert
@@ -241,8 +288,10 @@ func (s *IPService) ReloadReaders() {
 	cityPath := findGeoIPPath("GeoLite2-City.mmdb")
 	if cityPath != "" {
 		if reader, err := geoip2.Open(cityPath); err == nil {
+			s.geoMu.Lock()
 			old := s.geoipReader
 			s.geoipReader = reader
+			s.geoMu.Unlock()
 			if old != nil {
 				_ = old.Close()
 			}
@@ -253,8 +302,10 @@ func (s *IPService) ReloadReaders() {
 	asnPath := findGeoIPPath("GeoLite2-ASN.mmdb")
 	if asnPath != "" {
 		if aReader, err := geoip2.Open(asnPath); err == nil {
+			s.geoMu.Lock()
 			old := s.asnReader
 			s.asnReader = aReader
+			s.geoMu.Unlock()
 			if old != nil {
 				_ = old.Close()
 			}
@@ -379,8 +430,13 @@ func (s *IPService) IsValidIP(ipStr string) bool {
 	var whitelist map[string]models.WhitelistEntry
 	var excluded map[string]models.ExcludedEntry
 	if s.redisRepo != nil {
-		whitelist, _ = s.redisRepo.GetWhitelistedIPs()
-		excluded, _ = s.redisRepo.GetExcludedEntries()
+		// Unreadable protection lists must not look empty.
+		if whitelist, err = s.redisRepo.GetWhitelistedIPs(); err != nil {
+			return false
+		}
+		if excluded, err = s.redisRepo.GetExcludedEntries(); err != nil {
+			return false
+		}
 	}
 
 	valid, _ := s.isValidIPInternal(ipStr, ip, whitelist, excluded)
@@ -459,8 +515,12 @@ func (s *IPService) isExcludedMatch(ip netip.Addr, excluded map[string]models.Ex
 		matched := false
 		switch typ {
 		case "fqdn":
-			if _, ok := s.resolveFQDN(value)[ip]; ok {
+			addrs := s.resolveFQDN(value)
+			if _, ok := addrs[ip]; ok {
 				matched = true
+			} else if len(addrs) == 0 {
+				// DNS gave nothing: keep protecting the addresses the refresh job last stored.
+				matched = slices.Contains(entry.ResolvedIPs, ipStr)
 			}
 		case "wildcard":
 			if s.matchWildcard(value, ip) {
@@ -795,24 +855,37 @@ func (s *IPService) CalculateThreatScore(ip string, reason string) int {
 	return s.calculateThreatScoreInternal(count, strings.ToLower(reason))
 }
 
-func (s *IPService) GetGeoIP(ipStr string) *models.GeoData {
+// openMissingReaders opens GeoIP databases that were absent at start.
+func (s *IPService) openMissingReaders() {
+	s.geoMu.RLock()
+	missing := s.geoipReader == nil || s.asnReader == nil
+	s.geoMu.RUnlock()
+	if !missing {
+		return
+	}
+	s.geoMu.Lock()
+	defer s.geoMu.Unlock()
 	if s.geoipReader == nil {
-		// Try to reopen if it was missing on start
-		cityPath := findGeoIPPath("GeoLite2-City.mmdb")
-		if cityPath != "" {
+		if cityPath := findGeoIPPath("GeoLite2-City.mmdb"); cityPath != "" {
 			if reader, err := geoip2.Open(cityPath); err == nil {
 				s.geoipReader = reader
 			}
 		}
 	}
 	if s.asnReader == nil {
-		asnPath := findGeoIPPath("GeoLite2-ASN.mmdb")
-		if asnPath != "" {
+		if asnPath := findGeoIPPath("GeoLite2-ASN.mmdb"); asnPath != "" {
 			if aReader, err := geoip2.Open(asnPath); err == nil {
 				s.asnReader = aReader
 			}
 		}
 	}
+}
+
+func (s *IPService) GetGeoIP(ipStr string) *models.GeoData {
+	s.openMissingReaders()
+	// Held for the lookups: ReloadReaders closes a reader only after taking the write lock.
+	s.geoMu.RLock()
+	defer s.geoMu.RUnlock()
 
 	ip := net.ParseIP(ipStr)
 	data := &models.GeoData{}
@@ -1095,12 +1168,13 @@ func (s *IPService) ExportIPs(ctx context.Context, query string, country string,
 }
 
 // BulkBlock blocks multiple IPs at once.
-func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, addedBy string, actorIP string, persist bool, ttl int) error {
+// It returns the blocks it applied; skipped addresses are absent.
+func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, addedBy string, actorIP string, persist bool, ttl int) (map[string]models.IPEntry, error) {
 	if s.redisRepo == nil {
-		return nil
+		return nil, nil
 	}
 	if !validAuditText(reason) {
-		return ErrInvalidBlockInput
+		return nil, ErrInvalidBlockInput
 	}
 	now := time.Now().UTC()
 	timestamp := now.Format("2006-01-02 15:04:05 UTC")
@@ -1129,9 +1203,15 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 		}
 	}
 
-	// Batch fetch data
-	whitelist, _ := s.redisRepo.GetWhitelistedIPs()
-	excluded, _ := s.redisRepo.GetExcludedEntries()
+	// Batch fetch data. Unreadable protection lists must not look empty.
+	whitelist, err := s.redisRepo.GetWhitelistedIPs()
+	if err != nil {
+		return nil, fmt.Errorf("read whitelist: %w", err)
+	}
+	excluded, err := s.redisRepo.GetExcludedEntries()
+	if err != nil {
+		return nil, fmt.Errorf("read excluded list: %w", err)
+	}
 	banCounts, _ := s.redisRepo.GetIPBanCounts(uniqueIPs)
 	normalizedReason := strings.ToLower(reason)
 
@@ -1185,18 +1265,49 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 	}
 
 	if len(validIPs) == 0 {
-		return nil
+		return nil, nil
 	}
 
-	if persist && s.pgRepo != nil {
-		if err := s.pgRepo.BulkCreatePersistentBlocks(validIPs, validEntries); err != nil {
-			zlog.Error().Err(err).Int("count", len(validIPs)).Msg("BulkBlock: failed to store persistent blocks")
-		}
-		logAuditFailure(s.pgRepo.BulkLogAction(addedBy, "BLOCK_PERSISTENT", validIPs, reason), "BLOCK_PERSISTENT")
-	} else if s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.BulkLogAction(addedBy, "BLOCK_EPHEMERAL", validIPs, reason), "BLOCK_EPHEMERAL")
+	// Enforce first, so the audit log never records a block Redis refused.
+	written, err := s.redisRepo.ExecBulkBlockAtomic(validIPs, validEntries, now)
+	if err != nil {
+		return nil, err
 	}
-	return s.redisRepo.ExecBulkBlockAtomic(validIPs, validEntries, now)
+	// Report what the script wrote: a longer block may have appeared since the check above.
+	keptIPs, keptEntries := validIPs[:0], validEntries[:0]
+	for i, ip := range validIPs {
+		if slices.Contains(written, ip) {
+			keptIPs = append(keptIPs, ip)
+			keptEntries = append(keptEntries, validEntries[i])
+		}
+	}
+	validIPs, validEntries = keptIPs, keptEntries
+	if len(validIPs) == 0 {
+		return nil, nil
+	}
+	action := "BLOCK_EPHEMERAL"
+	if persist {
+		action = "BLOCK_PERSISTENT"
+		if s.pgRepo != nil {
+			if err := s.pgRepo.BulkCreatePersistentBlocks(validIPs, validEntries); err != nil {
+				zlog.Error().Err(err).Int("count", len(validIPs)).Msg("BulkBlock: failed to store persistent blocks")
+			}
+		}
+	}
+	s.bulkLogAction(addedBy, action, validIPs, reason)
+
+	applied := make(map[string]models.IPEntry, len(validIPs))
+	for i, ip := range validIPs {
+		applied[ip] = validEntries[i]
+	}
+	notifyCtx := context.WithoutCancel(ctx) // delivery outlives the request
+	go func() {
+		// The slices, not the returned map: the caller owns that.
+		for i, ip := range validIPs {
+			s.notifyEvent(notifyCtx, "block", ip, &validEntries[i], addedBy)
+		}
+	}()
+	return applied, nil
 }
 
 // logAuditFailure reports an audit insert that failed after input validation,
@@ -1250,8 +1361,17 @@ func (s *IPService) BulkUnblock(ctx context.Context, ips []string, actor string)
 		if err := s.pgRepo.BulkDeletePersistentBlocks(keys); err != nil {
 			zlog.Error().Err(err).Int("count", len(keys)).Msg("BulkUnblock: failed to delete persistent blocks")
 		}
-		logAuditFailure(s.pgRepo.BulkLogAction(actor, "UNBLOCK", keys, "bulk action"), "UNBLOCK")
 	}
+	s.bulkLogAction(actor, "UNBLOCK", keys, "bulk action")
+	notifyCtx := context.WithoutCancel(ctx) // delivery outlives the request
+	go func() {
+		for _, key := range keys {
+			// keys also holds legacy spellings; announce each address once.
+			if a, err := netip.ParseAddr(key); err == nil && a.Unmap().String() == key {
+				s.notifyEvent(notifyCtx, "unblock", key, nil, actor)
+			}
+		}
+	}()
 	return nil
 }
 
@@ -1515,8 +1635,15 @@ func (s *IPService) BlockIP(ctx context.Context, ip string, reason string, usern
 	}
 	ip = canonical
 
-	whitelist, _ := s.redisRepo.GetWhitelistedIPs()
-	excluded, _ := s.redisRepo.GetExcludedEntries()
+	// Unreadable protection lists must not look empty.
+	whitelist, err := s.redisRepo.GetWhitelistedIPs()
+	if err != nil {
+		return nil, fmt.Errorf("read whitelist: %w", err)
+	}
+	excluded, err := s.redisRepo.GetExcludedEntries()
+	if err != nil {
+		return nil, fmt.Errorf("read excluded list: %w", err)
+	}
 
 	valid, matchedEntry := s.isValidIPInternal(ip, addr, whitelist, excluded)
 	if !valid {
@@ -1557,18 +1684,21 @@ func (s *IPService) BlockIP(ctx context.Context, ip string, reason string, usern
 		return nil, ErrBlockShortens
 	}
 
-	if persist && s.pgRepo != nil {
-		if err := s.pgRepo.CreatePersistentBlock(ip, entry); err != nil {
-			zlog.Error().Err(err).Str("ip", ip).Msg("BlockIP: failed to store persistent block")
-		}
-		logAuditFailure(s.pgRepo.LogAction(username, "BLOCK_PERSISTENT", ip, reason), "BLOCK_PERSISTENT")
-	} else if s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.LogAction(username, "BLOCK_EPHEMERAL", ip, reason), "BLOCK_EPHEMERAL")
-	}
-
+	// Enforce first, so the audit log never records a block Redis refused.
 	if err := s.redisRepo.ExecBlockAtomic(ip, entry, now); err != nil {
 		return nil, err
 	}
+	action := "BLOCK_EPHEMERAL"
+	if persist {
+		action = "BLOCK_PERSISTENT"
+		if s.pgRepo != nil {
+			if err := s.pgRepo.CreatePersistentBlock(ip, entry); err != nil {
+				zlog.Error().Err(err).Str("ip", ip).Msg("BlockIP: failed to store persistent block")
+			}
+		}
+	}
+	s.logAction(username, action, ip, reason)
+	go s.notifyEvent(context.WithoutCancel(ctx), "block", ip, &entry, username) // delivery outlives the request
 	return &entry, nil
 }
 
@@ -1604,8 +1734,9 @@ func (s *IPService) UnblockIP(ctx context.Context, ip string, username string) e
 				zlog.Error().Err(err).Str("ip", key).Msg("UnblockIP: failed to delete persistent block")
 			}
 		}
-		logAuditFailure(s.pgRepo.LogAction(username, "UNBLOCK", keys[0], ""), "UNBLOCK")
 	}
+	s.logAction(username, "UNBLOCK", keys[0], "")
+	go s.notifyEvent(context.WithoutCancel(ctx), "unblock", keys[0], nil, username) // delivery outlives the request
 	return nil
 }
 
@@ -1647,9 +1778,7 @@ func (s *IPService) WhitelistIPIn(ctx context.Context, list models.WhitelistList
 	if err := s.redisRepo.WhitelistIPIn(list.Key, ip, entry); err != nil {
 		return err
 	}
-	if s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, reason), list.AddAction)
-	}
+	s.logAction(username, list.AddAction, ip, reason)
 	return nil
 }
 
@@ -1677,12 +1806,12 @@ func (s *IPService) WhitelistIPIfAbsentIn(ctx context.Context, list models.White
 	if err != nil {
 		return false, err
 	}
-	if s.pgRepo != nil && (created || list.TTL > 0) {
+	if created || list.TTL > 0 {
 		auditReason := reason
 		if !created {
 			auditReason = strings.TrimSpace("refreshed " + reason)
 		}
-		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, auditReason), list.AddAction)
+		s.logAction(username, list.AddAction, ip, auditReason)
 	}
 	return created || list.TTL > 0, nil
 }
@@ -1703,9 +1832,7 @@ func (s *IPService) RemoveWhitelist(ctx context.Context, ip string, username str
 // RemoveWhitelistIn removes an IP from list.
 func (s *IPService) RemoveWhitelistIn(ctx context.Context, list models.WhitelistList, ip string, username string) error {
 	ip = CanonicalWhitelistKey(ip)
-	if s.pgRepo != nil {
-		_ = s.pgRepo.LogAction(username, list.RemoveAction, ip, "")
-	}
+	s.logAction(username, list.RemoveAction, ip, "")
 	return s.redisRepo.RemoveFromWhitelistIn(list.Key, ip)
 }
 
@@ -1720,8 +1847,8 @@ func (s *IPService) AddExcluded(ctx context.Context, value string, reason string
 	if err := s.redisRepo.AddExcluded(entry.Value, entry); err != nil {
 		return err
 	}
-	if s.pgRepo != nil && username != "system" {
-		logAuditFailure(s.pgRepo.LogAction(username, "EXCLUDE", entry.Value, reason), "EXCLUDE")
+	if username != "system" {
+		s.logAction(username, "EXCLUDE", entry.Value, reason)
 	}
 	return nil
 }
@@ -1744,8 +1871,8 @@ func (s *IPService) AddExcludedIfAbsent(ctx context.Context, value string, reaso
 		return false, err
 	}
 	created, err := s.redisRepo.AddExcludedIfAbsent(entry.Value, entry)
-	if err == nil && created && s.pgRepo != nil && username != "system" {
-		logAuditFailure(s.pgRepo.LogAction(username, "EXCLUDE", entry.Value, reason), "EXCLUDE")
+	if err == nil && created && username != "system" {
+		s.logAction(username, "EXCLUDE", entry.Value, reason)
 	}
 	return created, err
 }
@@ -1807,10 +1934,15 @@ func (s *IPService) RemoveExcluded(ctx context.Context, value string, username s
 		return fmt.Errorf("storage unavailable")
 	}
 	value = strings.TrimSpace(value)
-	if s.pgRepo != nil {
-		_ = s.pgRepo.LogAction(username, "UNEXCLUDE", value, "")
+	canonical, _ := CanonicalExclusion(value)
+	s.logAction(username, "UNEXCLUDE", canonical, "")
+	// Records stored before values were canonicalized keep their spelling as given.
+	if canonical != value {
+		if err := s.redisRepo.RemoveExcluded(value); err != nil {
+			return err
+		}
 	}
-	return s.redisRepo.RemoveExcluded(value)
+	return s.redisRepo.RemoveExcluded(canonical)
 }
 
 // GetIPDetails retrieves current and historical details for an IP.

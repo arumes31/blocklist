@@ -438,6 +438,10 @@ deleting only the local record can allow recreation at the next eligible sign-in
   `X-Blocklist-Signature` (hex HMAC-SHA256 of the body) and the replay-resistant
   `X-Blocklist-Signature-V2` (HMAC-SHA256 of `<X-Blocklist-Timestamp>.<body>`);
   receivers should verify V2 and reject stale timestamps. Redirects are not followed.
+  Events are `block` and `unblock` (one JSON object per address with `event`, `ip`,
+  `actor`, `timestamp`, and for blocks `reason` and `expires_at`) and
+  `excluded_block_attempt`. Every payload is a JSON object. Creating and deleting an
+  integration is recorded in the system audit log.
 
 ## API endpoints
 
@@ -454,7 +458,7 @@ the login rate limit.
 | Endpoint | Purpose / access |
 | --- | --- |
 | `GET /health` | Health check; no account authentication |
-| `GET /api/v1/raw` | Public newline-separated blocked IPs; no account authentication |
+| `GET /api/v1/raw` | Public newline-separated blocked IPs; no account authentication. Expired blocks are left out without waiting for cleanup (the feed is cached for 5 seconds) |
 | `GET /api/v1/ips` | Paginated, filtered block records; `view_ips` |
 | `GET /api/v1/ips_list` | Complete JSON object keyed by IP, with entry metadata; `view_ips` |
 | `GET /api/v1/ips/:ip/details` | IP details and retained activity; `view_ips` |

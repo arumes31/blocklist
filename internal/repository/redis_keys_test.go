@@ -45,7 +45,8 @@ func TestRedisRepository_GetBlockedIPKeys(t *testing.T) {
 	keys, err = repo.GetBlockedIPKeys()
 	require.NoError(t, err)
 	require.ElementsMatch(t, slices.Collect(maps.Keys(full)), keys)
-	require.Len(t, keys, 5)
+	require.Len(t, keys, 4) // the expired record is skipped
+	require.NotContains(t, keys, "expired")
 	// Reads do not lazily delete expired records or rewrite malformed data.
 	stored, err := repo.HGetAllRaw("ips")
 	require.NoError(t, err)

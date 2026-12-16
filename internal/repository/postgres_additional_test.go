@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
@@ -138,6 +139,7 @@ func TestPostgresRepository_AdditionalCoverage(t *testing.T) {
 		err = repo.UpdateAPITokenPermissions(allToks[0].ID, "test_user", "read")
 		assert.NoError(t, err)
 
+		assert.ErrorIs(t, repo.DeleteAPIToken(allToks[0].ID, "someone_else"), sql.ErrNoRows, "nothing deleted is reported")
 		err = repo.DeleteAPIToken(allToks[0].ID, "test_user")
 		assert.NoError(t, err)
 
@@ -181,12 +183,13 @@ func TestPostgresRepository_AdditionalCoverage(t *testing.T) {
 			Events: "ban",
 			Active: true,
 		}
-		err := repo.CreateOutboundWebhook(wh)
+		id, err := repo.CreateOutboundWebhook(wh)
 		assert.NoError(t, err)
 
 		active, err := repo.GetActiveWebhooks()
 		assert.NoError(t, err)
 		assert.Len(t, active, 1)
+		assert.Equal(t, active[0].ID, id, "the new id is returned")
 
 		log := models.WebhookLog{
 			WebhookID:  active[0].ID,

@@ -4,6 +4,7 @@ import (
 	"blocklist/internal/models"
 	"context"
 	"crypto/cipher"
+	"database/sql"
 	"errors"
 	"fmt"
 	"github.com/bytedance/sonic"
@@ -302,9 +303,16 @@ func (p *PostgresRepository) GetAllAPITokens() ([]models.APIToken, error) {
 	return tokens, err
 }
 
+// DeleteAPIToken deletes username's token; sql.ErrNoRows means none matched.
 func (p *PostgresRepository) DeleteAPIToken(id int, username string) error {
-	_, err := p.db.Exec("DELETE FROM api_tokens WHERE id = $1 AND username = $2", id, username)
-	return err
+	result, err := p.db.Exec("DELETE FROM api_tokens WHERE id = $1 AND username = $2", id, username)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count == 0 {
+		return errors.Join(err, sql.ErrNoRows)
+	}
+	return nil
 }
 
 func (p *PostgresRepository) DeleteAPITokenByID(id int) error {
@@ -318,7 +326,9 @@ func (p *PostgresRepository) UpdateAPITokenPermissions(id int, username, permiss
 }
 
 func (p *PostgresRepository) UpdateTokenLastUsed(id int, ip string) error {
-	_, err := p.db.Exec("UPDATE api_tokens SET last_used = NOW(), last_used_ip = $1 WHERE id = $2", ip, id)
+	// At most one row write a minute per token and address; webhooks call often.
+	_, err := p.db.Exec(`UPDATE api_tokens SET last_used = NOW(), last_used_ip = $1 WHERE id = $2
+		AND (last_used IS NULL OR last_used < NOW() - INTERVAL '1 minute' OR last_used_ip IS DISTINCT FROM $1)`, ip, id)
 	return err
 }
 
@@ -361,14 +371,24 @@ func (p *PostgresRepository) LogWebhookDelivery(logEntry models.WebhookLog) erro
 	return err
 }
 
-func (p *PostgresRepository) CreateOutboundWebhook(wh models.OutboundWebhook) error {
-	_, err := p.db.NamedExec("INSERT INTO outbound_webhooks (url, events, secret, geo_filter, active) VALUES (:url, :events, :secret, :geo_filter, :active)", wh)
-	return err
+// CreateOutboundWebhook stores wh and returns its new id.
+func (p *PostgresRepository) CreateOutboundWebhook(wh models.OutboundWebhook) (int, error) {
+	var id int
+	err := p.db.Get(&id, "INSERT INTO outbound_webhooks (url, events, secret, geo_filter, active) VALUES ($1, $2, $3, $4, $5) RETURNING id",
+		wh.URL, wh.Events, wh.Secret, wh.GeoFilter, wh.Active)
+	return id, err
 }
 
+// DeleteOutboundWebhook deletes a webhook; sql.ErrNoRows means none matched.
 func (p *PostgresRepository) DeleteOutboundWebhook(id int) error {
-	_, err := p.db.Exec("DELETE FROM outbound_webhooks WHERE id = $1", id)
-	return err
+	result, err := p.db.Exec("DELETE FROM outbound_webhooks WHERE id = $1", id)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count == 0 {
+		return errors.Join(err, sql.ErrNoRows)
+	}
+	return nil
 }
 
 func (p *PostgresRepository) CreatePersistentBlock(ip string, entry models.IPEntry) error {

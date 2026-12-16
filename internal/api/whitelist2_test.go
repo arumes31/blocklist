@@ -147,9 +147,11 @@ func TestWhitelist2AddKeepsWhitelistRules(t *testing.T) {
 }
 
 func TestWhitelist2WebhookActions(t *testing.T) {
-	h, rRepo, _, _, ipService := setupTest()
+	h, rRepo, pg, _, ipService := setupTest()
 	rRepo.On("IndexWebhookHit", mock.Anything).Return(nil)
 	ipService.On("GetGeoIP", mock.Anything).Return((*models.GeoData)(nil))
+	// A refresh is audited as WHITELIST2 with a "refreshed" reason.
+	pg.On("LogAction", "Webhook (edge:198.51.100.7)", "WHITELIST2", "198.51.100.7", "refreshed Webhook Whitelist").Return(nil).Once()
 	for _, act := range []string{"whitelist2", "selfwhitelist2"} {
 		perm, err := h.getRequiredPermissionForAction(act)
 		require.NoError(t, err)
@@ -169,6 +171,7 @@ func TestWhitelist2WebhookActions(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "refreshed")
 	rRepo.AssertNotCalled(t, "WhitelistIPIfAbsent", mock.Anything, mock.Anything)
 	rRepo.AssertExpectations(t)
+	pg.AssertExpectations(t)
 }
 
 func TestBasicAuthAllowedOnRawWhitelist2Only(t *testing.T) {
