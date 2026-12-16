@@ -159,7 +159,7 @@ func (s *IPService) bulkLogAction(actor, action string, ips []string, reason str
 }
 
 // notifyEvent tells outbound webhooks about an enforced block or unblock.
-func (s *IPService) notifyEvent(event, ip string, entry *models.IPEntry, actor string) {
+func (s *IPService) notifyEvent(ctx context.Context, event, ip string, entry *models.IPEntry, actor string) {
 	if s.webhookService == nil {
 		return
 	}
@@ -179,7 +179,7 @@ func (s *IPService) notifyEvent(event, ip string, entry *models.IPEntry, actor s
 	if geo != nil {
 		country = geo.Country
 	}
-	s.webhookService.Notify(context.Background(), event, country, payload)
+	s.webhookService.Notify(ctx, event, country, payload)
 }
 
 func (s *IPService) SetWebhookService(wh *WebhookService) {
@@ -1300,10 +1300,11 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 	for i, ip := range validIPs {
 		applied[ip] = validEntries[i]
 	}
+	notifyCtx := context.WithoutCancel(ctx) // delivery outlives the request
 	go func() {
 		// The slices, not the returned map: the caller owns that.
 		for i, ip := range validIPs {
-			s.notifyEvent("block", ip, &validEntries[i], addedBy)
+			s.notifyEvent(notifyCtx, "block", ip, &validEntries[i], addedBy)
 		}
 	}()
 	return applied, nil
@@ -1362,11 +1363,12 @@ func (s *IPService) BulkUnblock(ctx context.Context, ips []string, actor string)
 		}
 	}
 	s.bulkLogAction(actor, "UNBLOCK", keys, "bulk action")
+	notifyCtx := context.WithoutCancel(ctx) // delivery outlives the request
 	go func() {
 		for _, key := range keys {
 			// keys also holds legacy spellings; announce each address once.
 			if a, err := netip.ParseAddr(key); err == nil && a.Unmap().String() == key {
-				s.notifyEvent("unblock", key, nil, actor)
+				s.notifyEvent(notifyCtx, "unblock", key, nil, actor)
 			}
 		}
 	}()
@@ -1696,7 +1698,7 @@ func (s *IPService) BlockIP(ctx context.Context, ip string, reason string, usern
 		}
 	}
 	s.logAction(username, action, ip, reason)
-	go s.notifyEvent("block", ip, &entry, username)
+	go s.notifyEvent(context.WithoutCancel(ctx), "block", ip, &entry, username) // delivery outlives the request
 	return &entry, nil
 }
 
@@ -1734,7 +1736,7 @@ func (s *IPService) UnblockIP(ctx context.Context, ip string, username string) e
 		}
 	}
 	s.logAction(username, "UNBLOCK", keys[0], "")
-	go s.notifyEvent("unblock", keys[0], nil, username)
+	go s.notifyEvent(context.WithoutCancel(ctx), "unblock", keys[0], nil, username) // delivery outlives the request
 	return nil
 }
 
