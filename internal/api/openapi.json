@@ -270,6 +270,59 @@
         ]
       }
     },
+    "/api/v1/whitelists2": {
+      "get": {
+        "tags": [
+          "Data Retrieval"
+        ],
+        "summary": "Get JSON list of all whitelist 2 entries (separate feed; requires view_whitelist2)",
+        "responses": {
+          "200": {
+            "description": "List of whitelisted entries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/whitelists2-raw": {
+      "get": {
+        "tags": [
+          "Data Retrieval"
+        ],
+        "summary": "Get plain-text list of whitelist 2 IPs (separate feed; requires view_whitelist2)",
+        "responses": {
+          "200": {
+            "description": "Newline-separated list of whitelist 2 IPs",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/stats": {
       "get": {
         "tags": [
@@ -317,6 +370,8 @@
                       "unban",
                       "whitelist",
                       "selfwhitelist",
+                      "whitelist2",
+                      "selfwhitelist2",
                       "ban-ip",
                       "unban-ip"
                     ]

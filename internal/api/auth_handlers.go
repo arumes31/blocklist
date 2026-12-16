@@ -244,10 +244,10 @@ func (h *APIHandler) basicAuthAllowed(c *gin.Context) bool {
 		return false
 	}
 	switch c.Request.URL.Path {
-	case "/api/v1/whitelists-raw":
+	case "/api/v1/whitelists-raw", "/api/v1/whitelists2-raw":
 		// FortiGate external threat feeds can only send Basic credentials.
 		return true
-	case "/api/v1/whitelists":
+	case "/api/v1/whitelists", "/api/v1/whitelists2":
 		return h.cfg != nil && h.cfg.AllowBasicAuth
 	}
 	return false
@@ -351,7 +351,7 @@ func (h *APIHandler) PermissionMiddleware(requiredPerms ...string) gin.HandlerFu
 			// To match previous logic, admin bypasses everything except whitelist_ips restriction
 			bypass := true
 			for _, rp := range requiredPerms {
-				if rp == "whitelist_ips" {
+				if rp == models.Whitelist.AddOnlyPerm || rp == models.Whitelist2.AddOnlyPerm {
 					bypass = false
 					break
 				}

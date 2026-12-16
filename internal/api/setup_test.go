@@ -531,3 +531,51 @@ func (m *MockAuthService) RevokeAPIToken(tokenID int) error {
 	args := m.Called(tokenID)
 	return args.Error(0)
 }
+
+// The *In mocks route the whitelist to the legacy mock methods so existing
+// expectations keep working; other lists are recorded by list name.
+func (m *MockIPService) WhitelistIPIn(ctx context.Context, list models.WhitelistList, ip, reason, username, expiresAt string) error {
+	if list.Name == models.Whitelist.Name {
+		return m.WhitelistIP(ctx, ip, reason, username, expiresAt)
+	}
+	return m.Called(ctx, list.Name, ip, reason, username, expiresAt).Error(0)
+}
+
+func (m *MockIPService) WhitelistIPIfAbsentIn(ctx context.Context, list models.WhitelistList, ip, reason, username, expiresAt string) (bool, error) {
+	if list.Name == models.Whitelist.Name {
+		return m.WhitelistIPIfAbsent(ctx, ip, reason, username, expiresAt)
+	}
+	args := m.Called(ctx, list.Name, ip, reason, username, expiresAt)
+	return args.Bool(0), args.Error(1)
+}
+
+func (m *MockIPService) RemoveWhitelistIn(ctx context.Context, list models.WhitelistList, ip, username string) error {
+	if list.Name == models.Whitelist.Name {
+		return m.RemoveWhitelist(ctx, ip, username)
+	}
+	return m.Called(ctx, list.Name, ip, username).Error(0)
+}
+
+func (m *MockRedisRepo) GetWhitelistedIPsIn(key string) (map[string]models.WhitelistEntry, error) {
+	if key == models.Whitelist.Key {
+		return m.GetWhitelistedIPs()
+	}
+	args := m.Called(key)
+	entries, _ := args.Get(0).(map[string]models.WhitelistEntry)
+	return entries, args.Error(1)
+}
+
+func (m *MockRedisRepo) WhitelistIPIn(key, ip string, entry models.WhitelistEntry) error {
+	if key == models.Whitelist.Key {
+		return m.WhitelistIP(ip, entry)
+	}
+	return m.Called(key, ip, entry).Error(0)
+}
+
+func (m *MockRedisRepo) WhitelistIPIfAbsentIn(key, ip string, entry models.WhitelistEntry) (bool, error) {
+	if key == models.Whitelist.Key {
+		return m.WhitelistIPIfAbsent(ip, entry)
+	}
+	args := m.Called(key, ip, entry)
+	return args.Bool(0), args.Error(1)
+}

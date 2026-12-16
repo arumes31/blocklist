@@ -407,6 +407,12 @@ deleting only the local record can allow recreation at the next eligible sign-in
 - **Whitelist:** protect explicitly allowed addresses from blocking and publish
   a separate authenticated list for consuming integrations. Whitelisting does not
   bypass login, role checks or API-token authorization.
+- **Whitelist 2:** a second, independent address list (`/whitelist2`) with the
+  same endpoints, validation and expiry as the whitelist, published as its own
+  feed. It does **not** exempt addresses from blocking. It has its own
+  permissions (`view_whitelist2`, create-only `whitelist2_ips`,
+  `manage_whitelist2`); no built-in role grants them and `view_ips` does not
+  give access to its feed.
 - **Excluded list:** protect IPs, CIDRs and domains from accidental blocking
   without granting additional application access. FQDNs use DNS resolution;
   wildcard domains use forward-confirmed reverse DNS.
@@ -434,9 +440,9 @@ Use `/docs` for the interactive reference and `/openapi.json` for the schema.
 Protected endpoints accept an authorized browser session or appropriately scoped
 Bearer token, except sensitive actions that explicitly require browser verification.
 Basic authentication with a local user is **always accepted** on
-`GET /api/v1/whitelists-raw`, without TOTP, because firewalls fetch that feed with
+`GET /api/v1/whitelists-raw` and `GET /api/v1/whitelists2-raw`, without TOTP, because firewalls fetch that feed with
 a plain username and password. Setting `ALLOW_BASIC_AUTH=true` also enables it
-for `GET /api/v1/whitelists`; it is not a general API or Entra-password fallback. Basic auth cannot
+for `GET /api/v1/whitelists` and `GET /api/v1/whitelists2`; it is not a general API or Entra-password fallback. Basic auth cannot
 check TOTP, so prefer a scoped Bearer token; enabled Basic attempts are subject to
 the login rate limit.
 
@@ -449,19 +455,22 @@ the login rate limit.
 | `GET /api/v1/ips/:ip/details` | IP details and retained activity; `view_ips` |
 | `GET /api/v1/whitelists` | Whitelist JSON records; `view_ips` |
 | `GET /api/v1/whitelists-raw` | Newline-separated whitelist; `view_ips` |
+| `GET /api/v1/whitelists2` | Whitelist 2 JSON records; `view_whitelist2` |
+| `GET /api/v1/whitelists2-raw` | Newline-separated whitelist 2; `view_whitelist2` |
 | `GET /api/v1/stats` | Aggregate statistics and top countries/ASNs/reasons; `view_stats` |
 | `GET /api/v1/ips/export` | Filtered CSV or NDJSON; `export_data` plus recent browser verification |
 | `POST /api/v1/webhook` | Inbound block/unblock/whitelist actions; action-specific permission |
 
-`POST /api/v1/webhook` supports `ban`, `unban`, `unban-ip`, `whitelist` and
-`selfwhitelist`. For example, send this JSON with a scoped Bearer token to create
+`POST /api/v1/webhook` supports `ban`, `unban`, `unban-ip`, `whitelist`,
+`selfwhitelist`, `whitelist2` and `selfwhitelist2` (whitelist 2 actions need
+`whitelist2_ips`). For example, send this JSON with a scoped Bearer token to create
 a temporary block in a test deployment:
 
 ```json
 {"ip":"203.0.113.42","act":"ban","reason":"manual test","persist":false,"ttl":3600}
 ```
 
-Use `persist: true` for a persistent block. `selfwhitelist` uses the caller's
+Use `persist: true` for a persistent block. `selfwhitelist` / `selfwhitelist2` use the caller's
 source IP instead of an `ip` field. Source-IP restrictions and forwarded addresses
 depend on `TRUSTED_PROXIES` and, where applicable, `USE_CLOUDFLARE`; trust only the
 actual proxies in front of the application, never arbitrary client-supplied headers.
@@ -498,7 +507,7 @@ them. See [config.go](internal/config/config.go) for the complete list and
 | `COOKIE_SAMESITE_STRICT` | Stricter cookie policy; validate cross-site Entra callbacks before enabling | `false` |
 | `FORCE_HTTPS` | HTTPS redirect setting; configure together with the reverse proxy | `false` |
 | `TRUSTED_PROXIES` | Exact reverse-proxy addresses/CIDRs allowed to set forwarded client IPs, comma-separated; replaces the list (loopback is always trusted) | `127.0.0.1` |
-| `ALLOW_BASIC_AUTH` | Also allow Basic auth (no TOTP) for `/api/v1/whitelists`; `/api/v1/whitelists-raw` always accepts it | `false` |
+| `ALLOW_BASIC_AUTH` | Also allow Basic auth (no TOTP) for `/api/v1/whitelists` and `/api/v1/whitelists2`; the `-raw` feeds always accept it | `false` |
 | `USE_CLOUDFLARE` | Enable Cloudflare client-IP handling with a correctly restricted proxy path | `false` |
 | `METRICS_ALLOWED_IPS` | Comma-separated exact source-IP allowlist for `/metrics`; CIDRs are not supported here | `127.0.0.1` |
 | `RATE_LIMIT` / `RATE_PERIOD` | General request limit and period in seconds | `500` / `30` |

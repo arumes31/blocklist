@@ -351,3 +351,18 @@ func TestBulkUnblock_EdgeCases(t *testing.T) {
 		assert.False(t, svc.IsBlocked("150.0.199.1"))
 	})
 }
+
+// Whitelist 2 is a feed only: its entries never exempt an address from blocking.
+func TestWhitelist2DoesNotExemptFromBlocking(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+
+	assert.NoError(t, svc.WhitelistIPIn(ctx, models.Whitelist2, "198.51.100.7", "feed", "tester", ""))
+	assert.True(t, mr.Exists(models.Whitelist2.Key))
+	assert.False(t, mr.Exists(models.Whitelist.Key))
+	assert.True(t, svc.IsValidIP("198.51.100.7"), "whitelist2 entry must not make the IP unblockable")
+
+	assert.NoError(t, svc.RemoveWhitelistIn(ctx, models.Whitelist2, "198.51.100.7", "tester"))
+	assert.False(t, mr.Exists(models.Whitelist2.Key))
+}

@@ -2,6 +2,8 @@ package api
 
 import (
 	"html/template"
+
+	"blocklist/internal/models"
 	"strings"
 )
 
@@ -12,6 +14,8 @@ func GetFuncMap() template.FuncMap {
 		"replace":  strings.ReplaceAll,
 		"split":    strings.Split,
 		"contains": strings.Contains,
+		// hasPerm matches whole permission keys (manage_whitelist2 must not match manage_whitelist).
+		"hasPerm": func(perms any, key string) bool { s, _ := perms.(string); return models.HasPermission(s, key) },
 		// safeURL bypasses html/template's contextual auto-escaping and MUST only
 		// be fed trusted, server-generated values. Its only caller is the
 		// server-generated TOTP QR data: URI (login_totp_setup*.html).

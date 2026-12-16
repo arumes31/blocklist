@@ -286,16 +286,27 @@ func (h *APIHandler) BulkUnblock(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "success", "count": len(req.IPs)})
 }
 
-func (h *APIHandler) Whitelist(c *gin.Context) {
+// Whitelist and friends serve the whitelist; the *For variants serve any list.
+func (h *APIHandler) Whitelist(c *gin.Context)       { h.WhitelistFor(models.Whitelist)(c) }
+func (h *APIHandler) AddWhitelist(c *gin.Context)    { h.AddWhitelistFor(models.Whitelist)(c) }
+func (h *APIHandler) RemoveWhitelist(c *gin.Context) { h.RemoveWhitelistFor(models.Whitelist)(c) }
+func (h *APIHandler) JSONWhitelists(c *gin.Context)  { h.JSONWhitelistsFor(models.Whitelist)(c) }
+func (h *APIHandler) RawWhitelists(c *gin.Context)   { h.RawWhitelistsFor(models.Whitelist)(c) }
+
+func (h *APIHandler) WhitelistFor(list models.WhitelistList) gin.HandlerFunc {
+	return func(c *gin.Context) { h.whitelistPage(c, list) }
+}
+
+func (h *APIHandler) whitelistPage(c *gin.Context, list models.WhitelistList) {
 	username, _ := c.Get("username")
 	if username == "" {
 		c.Redirect(http.StatusFound, "/login")
 		return
 	}
 
-	items, err := h.redisRepo.GetWhitelistedIPs()
+	items, err := h.redisRepo.GetWhitelistedIPsIn(list.Key)
 	if err != nil {
-		h.renderHTML(c, http.StatusInternalServerError, "error.html", gin.H{"error": "Failed to fetch whitelist"})
+		h.renderHTML(c, http.StatusInternalServerError, "error.html", gin.H{"error": "Failed to fetch " + strings.ToLower(list.Label)})
 		return
 	}
 
@@ -335,13 +346,18 @@ func (h *APIHandler) Whitelist(c *gin.Context) {
 	h.renderHTML(c, http.StatusOK, "whitelist.html", gin.H{
 		"whitelisted_ips": displayItems,
 		"username":        username,
-		"page":            "whitelist",
+		"page":            list.Name,
+		"list":            list,
 		"permissions":     permissions,
 		"admin_username":  h.cfg.GUIAdmin,
 	})
 }
 
-func (h *APIHandler) AddWhitelist(c *gin.Context) {
+func (h *APIHandler) AddWhitelistFor(list models.WhitelistList) gin.HandlerFunc {
+	return func(c *gin.Context) { h.addWhitelist(c, list) }
+}
+
+func (h *APIHandler) addWhitelist(c *gin.Context, list models.WhitelistList) {
 	username, _ := c.Get("username")
 
 	var req struct {
@@ -388,7 +404,7 @@ func (h *APIHandler) AddWhitelist(c *gin.Context) {
 	if !h.validateIPOrCIDR(c, req.IP) {
 		return
 	}
-	if !h.validatePolicyInput(c, req.IP, note, !h.can(c, "manage_whitelist")) {
+	if !h.validatePolicyInput(c, req.IP, note, !h.can(c, list.ManagePerm)) {
 		return
 	}
 
@@ -396,22 +412,22 @@ func (h *APIHandler) AddWhitelist(c *gin.Context) {
 		return
 	}
 
-	// whitelist_ips may only create entries; replacing one would let it shorten
-	// or expire an entry, which is removal reserved for manage_whitelist. The
-	// create-only write is atomic so concurrent requests cannot race past it.
-	if h.can(c, "manage_whitelist") {
-		if err := h.ipService.WhitelistIP(c.Request.Context(), req.IP, note, username.(string), req.ExpiresAt); err != nil {
+	// The add-only permission may only create entries; replacing one would let
+	// it shorten or expire an entry, which is removal reserved for the manage
+	// permission. The create-only write is atomic so requests cannot race past it.
+	if h.can(c, list.ManagePerm) {
+		if err := h.ipService.WhitelistIPIn(c.Request.Context(), list, req.IP, note, username.(string), req.ExpiresAt); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to whitelist IP"})
 			return
 		}
 	} else {
-		created, err := h.ipService.WhitelistIPIfAbsent(c.Request.Context(), req.IP, note, username.(string), req.ExpiresAt)
+		created, err := h.ipService.WhitelistIPIfAbsentIn(c.Request.Context(), list, req.IP, note, username.(string), req.ExpiresAt)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to whitelist IP"})
 			return
 		}
 		if !created {
-			c.JSON(http.StatusConflict, gin.H{"error": "IP is already whitelisted; changing it requires manage_whitelist"})
+			c.JSON(http.StatusConflict, gin.H{"error": "IP is already on the " + strings.ToLower(list.Label) + "; changing it requires " + list.ManagePerm})
 			return
 		}
 	}
@@ -419,7 +435,11 @@ func (h *APIHandler) AddWhitelist(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "success"})
 }
 
-func (h *APIHandler) RemoveWhitelist(c *gin.Context) {
+func (h *APIHandler) RemoveWhitelistFor(list models.WhitelistList) gin.HandlerFunc {
+	return func(c *gin.Context) { h.removeWhitelist(c, list) }
+}
+
+func (h *APIHandler) removeWhitelist(c *gin.Context, list models.WhitelistList) {
 	username, _ := c.Get("username")
 
 	// Check JSON body first (Frontend uses JSON)
@@ -427,7 +447,7 @@ func (h *APIHandler) RemoveWhitelist(c *gin.Context) {
 		IP string `json:"ip"`
 	}
 	if err := c.ShouldBindJSON(&req); err == nil && req.IP != "" {
-		if err := h.ipService.RemoveWhitelist(c.Request.Context(), req.IP, username.(string)); err != nil {
+		if err := h.ipService.RemoveWhitelistIn(c.Request.Context(), list, req.IP, username.(string)); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to remove from whitelist"})
 			return
 		}
@@ -442,7 +462,7 @@ func (h *APIHandler) RemoveWhitelist(c *gin.Context) {
 		return
 	}
 
-	if err := h.ipService.RemoveWhitelist(c.Request.Context(), ip, username.(string)); err != nil {
+	if err := h.ipService.RemoveWhitelistIn(c.Request.Context(), list, ip, username.(string)); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to remove from whitelist"})
 		return
 	}
@@ -450,8 +470,12 @@ func (h *APIHandler) RemoveWhitelist(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "success"})
 }
 
-func (h *APIHandler) JSONWhitelists(c *gin.Context) {
-	items, err := h.redisRepo.GetWhitelistedIPs()
+func (h *APIHandler) JSONWhitelistsFor(list models.WhitelistList) gin.HandlerFunc {
+	return func(c *gin.Context) { h.jsonWhitelists(c, list) }
+}
+
+func (h *APIHandler) jsonWhitelists(c *gin.Context, list models.WhitelistList) {
+	items, err := h.redisRepo.GetWhitelistedIPsIn(list.Key)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to fetch whitelist"})
 		return
@@ -539,18 +563,22 @@ func feedAddresses(keys []string) []string {
 	return out
 }
 
-func (h *APIHandler) RawWhitelists(c *gin.Context) {
-	items, err := h.redisRepo.GetWhitelistedIPs()
+func (h *APIHandler) RawWhitelistsFor(list models.WhitelistList) gin.HandlerFunc {
+	return func(c *gin.Context) { h.rawWhitelists(c, list) }
+}
+
+func (h *APIHandler) rawWhitelists(c *gin.Context, list models.WhitelistList) {
+	items, err := h.redisRepo.GetWhitelistedIPsIn(list.Key)
 	if err != nil {
 		c.String(http.StatusInternalServerError, "Error fetching whitelist")
 		return
 	}
 
-	var list []string
+	var lines []string
 	for ip := range items {
-		list = append(list, ip)
+		lines = append(lines, ip)
 	}
-	c.String(http.StatusOK, strings.Join(list, "\n"))
+	c.String(http.StatusOK, strings.Join(lines, "\n"))
 }
 
 func (h *APIHandler) JSONIPs(c *gin.Context) {

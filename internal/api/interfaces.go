@@ -14,9 +14,9 @@ type IPServiceProvider interface {
 	UnblockIP(ctx context.Context, ip string, username string) error
 	BulkBlock(ctx context.Context, ips []string, reason string, addedBy string, actorIP string, persist bool, ttl int) error
 	BulkUnblock(ctx context.Context, ips []string, actor string) error
-	WhitelistIP(ctx context.Context, ip string, reason string, username string, expiresAt string) error
-	WhitelistIPIfAbsent(ctx context.Context, ip string, reason string, username string, expiresAt string) (bool, error)
-	RemoveWhitelist(ctx context.Context, ip string, username string) error
+	WhitelistIPIn(ctx context.Context, list models.WhitelistList, ip string, reason string, username string, expiresAt string) error
+	WhitelistIPIfAbsentIn(ctx context.Context, list models.WhitelistList, ip string, reason string, username string, expiresAt string) (bool, error)
+	RemoveWhitelistIn(ctx context.Context, list models.WhitelistList, ip string, username string) error
 	IsExcluded(ipStr string) bool
 	AddExcluded(ctx context.Context, value string, reason string, username string, expiresAt string, alertEnabled bool) error
 	AddExcludedIfAbsent(ctx context.Context, value string, reason string, username string, expiresAt string, alertEnabled bool) (bool, error)
@@ -55,6 +55,7 @@ type RedisRepositoryProvider interface {
 	Ping(ctx context.Context) error
 	HGetAllRaw(hashKey string) (map[string]string, error)
 	GetWhitelistedIPs() (map[string]models.WhitelistEntry, error)
+	GetWhitelistedIPsIn(key string) (map[string]models.WhitelistEntry, error)
 	GetBlockedIPs() (map[string]models.IPEntry, error)
 	GetBlockedIPKeys() ([]string, error)
 	IndexWebhookHit(ts time.Time) error
@@ -63,6 +64,8 @@ type RedisRepositoryProvider interface {
 	WhitelistIP(ip string, entry models.WhitelistEntry) error
 	WhitelistIPIfAbsent(ip string, entry models.WhitelistEntry) (bool, error)
 	RemoveFromWhitelist(ip string) error
+	WhitelistIPIn(key, ip string, entry models.WhitelistEntry) error
+	WhitelistIPIfAbsentIn(key, ip string, entry models.WhitelistEntry) (bool, error)
 	GetExcludedEntries() (map[string]models.ExcludedEntry, error)
 	AddExcluded(value string, entry models.ExcludedEntry) error
 	RemoveExcluded(value string) error

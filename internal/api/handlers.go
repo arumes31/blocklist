@@ -411,6 +411,9 @@ func (h *APIHandler) RegisterRoutes(r *gin.Engine) {
 		v1auth.GET("/ips_list", h.mainLimiter, h.PermissionMiddleware("view_ips"), h.JSONIPs)
 		v1auth.GET("/whitelists", h.mainLimiter, h.PermissionMiddleware("view_ips"), h.JSONWhitelists)
 		v1auth.GET("/whitelists-raw", h.mainLimiter, h.PermissionMiddleware("view_ips"), h.RawWhitelists)
+		// Whitelist 2 is a separate feed with its own permissions; view_ips does not grant it.
+		v1auth.GET("/whitelists2", h.mainLimiter, h.PermissionMiddleware(models.Whitelist2.ViewPerm), h.JSONWhitelistsFor(models.Whitelist2))
+		v1auth.GET("/whitelists2-raw", h.mainLimiter, h.PermissionMiddleware(models.Whitelist2.ViewPerm), h.RawWhitelistsFor(models.Whitelist2))
 		v1auth.GET("/ips/:ip/details", h.mainLimiter, h.PermissionMiddleware("view_ips"), h.GetIPDetails)
 
 		// Exports require export_data
@@ -477,6 +480,11 @@ func (h *APIHandler) RegisterRoutes(r *gin.Engine) {
 		auth.GET("/whitelist", h.PermissionMiddleware("view_whitelist", "manage_whitelist", "whitelist_ips"), h.Whitelist)
 		auth.POST("/add_whitelist", h.PermissionMiddleware("manage_whitelist", "whitelist_ips"), h.AddWhitelist)
 		auth.POST("/remove_whitelist", h.PermissionMiddleware("manage_whitelist"), h.RemoveWhitelist)
+
+		wl2 := models.Whitelist2
+		auth.GET("/whitelist2", h.PermissionMiddleware(wl2.ViewPerm, wl2.ManagePerm, wl2.AddOnlyPerm), h.WhitelistFor(wl2))
+		auth.POST("/add_whitelist2", h.PermissionMiddleware(wl2.ManagePerm, wl2.AddOnlyPerm), h.AddWhitelistFor(wl2))
+		auth.POST("/remove_whitelist2", h.PermissionMiddleware(wl2.ManagePerm), h.RemoveWhitelistFor(wl2))
 
 		// Excluded list management (IPs, subnets, or FQDNs that can never be blocked)
 		auth.GET("/excluded", h.PermissionMiddleware("view_excluded", "manage_excluded", "exclude_ips"), h.Excluded)

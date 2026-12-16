@@ -98,7 +98,7 @@ func (h *APIHandler) parseWebhookRequest(c *gin.Context) (string, webhookRequest
 
 func (h *APIHandler) validateAndAuthorizeWebhook(c *gin.Context, username string, data *webhookRequest, clientIP string) bool {
 	// Handle selfwhitelist: implicit IP from connection
-	if data.Act == "selfwhitelist" {
+	if data.Act == "selfwhitelist" || data.Act == "selfwhitelist2" {
 		data.IP = clientIP
 	}
 
@@ -135,6 +135,8 @@ func (h *APIHandler) dispatchWebhook(c *gin.Context, username string, data webho
 		h.handleWebhookUnban(c, data, username, clientIP)
 	case "whitelist", "selfwhitelist":
 		h.handleWebhookWhitelist(c, data, username, clientIP, sourceGeo)
+	case "whitelist2", "selfwhitelist2":
+		h.handleWebhookWhitelistIn(c, models.Whitelist2, data, username, clientIP, sourceGeo)
 	}
 }
 
@@ -145,7 +147,9 @@ func (h *APIHandler) getRequiredPermissionForAction(act string) (string, error) 
 	case "unban", "delete-ban", "unban-ip":
 		return "unblock_ips", nil
 	case "whitelist", "selfwhitelist":
-		return "whitelist_ips", nil
+		return models.Whitelist.AddOnlyPerm, nil
+	case "whitelist2", "selfwhitelist2":
+		return models.Whitelist2.AddOnlyPerm, nil
 	default:
 		return "", fmt.Errorf("action not implemented")
 	}
@@ -223,6 +227,10 @@ func (h *APIHandler) handleWebhookUnban(c *gin.Context, data webhookRequest, use
 }
 
 func (h *APIHandler) handleWebhookWhitelist(c *gin.Context, data webhookRequest, username string, clientIP string, sourceGeo *models.GeoData) {
+	h.handleWebhookWhitelistIn(c, models.Whitelist, data, username, clientIP, sourceGeo)
+}
+
+func (h *APIHandler) handleWebhookWhitelistIn(c *gin.Context, list models.WhitelistList, data webhookRequest, username string, clientIP string, sourceGeo *models.GeoData) {
 	data.IP = service.CanonicalWhitelistKey(data.IP)
 	now := time.Now().UTC()
 	timestamp := now.Format("2006-01-02 15:04:05 UTC")
@@ -239,7 +247,7 @@ func (h *APIHandler) handleWebhookWhitelist(c *gin.Context, data webhookRequest,
 		entry.Reason = "Webhook Whitelist"
 	}
 
-	if data.Act == "selfwhitelist" {
+	if strings.HasPrefix(data.Act, "self") {
 		entry.ExpiresAt = now.Add(24 * time.Hour).Format(time.RFC3339)
 	}
 
@@ -248,10 +256,10 @@ func (h *APIHandler) handleWebhookWhitelist(c *gin.Context, data webhookRequest,
 	// makes the check and write one atomic step.
 	var err error
 	created := true
-	if h.can(c, "manage_whitelist") {
-		err = h.redisRepo.WhitelistIP(data.IP, entry)
+	if h.can(c, list.ManagePerm) {
+		err = h.redisRepo.WhitelistIPIn(list.Key, data.IP, entry)
 	} else {
-		created, err = h.redisRepo.WhitelistIPIfAbsent(data.IP, entry)
+		created, err = h.redisRepo.WhitelistIPIfAbsentIn(list.Key, data.IP, entry)
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("ip", data.IP).Str("by", addedBy).Msg("Webhook whitelist failed")
@@ -264,7 +272,7 @@ func (h *APIHandler) handleWebhookWhitelist(c *gin.Context, data webhookRequest,
 	}
 
 	if h.pgRepo != nil {
-		if err := h.pgRepo.LogAction(addedBy, "WHITELIST", data.IP, entry.Reason); err != nil {
+		if err := h.pgRepo.LogAction(addedBy, list.AddAction, data.IP, entry.Reason); err != nil {
 			zlog.Error().Err(err).Str("ip", data.IP).Msg("Failed to record webhook whitelist in the audit log")
 		}
 	}
@@ -272,7 +280,7 @@ func (h *APIHandler) handleWebhookWhitelist(c *gin.Context, data webhookRequest,
 	if h.hub != nil {
 		shown := entry
 		shown.AddedBy = h.accountLabels.Snapshot(c.Request.Context()).Label(shown.AddedBy)
-		h.hub.BroadcastEvent("whitelist", map[string]interface{}{
+		h.hub.BroadcastEvent(list.Name, map[string]interface{}{
 			"ip":         data.IP,
 			"data":       shown,
 			"source_geo": sourceGeo,

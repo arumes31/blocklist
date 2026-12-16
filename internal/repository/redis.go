@@ -262,7 +262,12 @@ func (r *RedisRepository) UnblockIP(ip string) error {
 }
 
 func (r *RedisRepository) GetWhitelistedIPs() (map[string]models.WhitelistEntry, error) {
-	res, err := r.client.HGetAll(r.ctx, "ips_webhook2_whitelist").Result()
+	return r.GetWhitelistedIPsIn(models.Whitelist.Key)
+}
+
+// GetWhitelistedIPsIn reads the whitelist hash at key.
+func (r *RedisRepository) GetWhitelistedIPsIn(key string) (map[string]models.WhitelistEntry, error) {
+	res, err := r.client.HGetAll(r.ctx, key).Result()
 	if err != nil {
 		return nil, err
 	}
@@ -278,25 +283,37 @@ func (r *RedisRepository) GetWhitelistedIPs() (map[string]models.WhitelistEntry,
 }
 
 func (r *RedisRepository) WhitelistIP(ip string, entry models.WhitelistEntry) error {
+	return r.WhitelistIPIn(models.Whitelist.Key, ip, entry)
+}
+
+func (r *RedisRepository) WhitelistIPIn(key, ip string, entry models.WhitelistEntry) error {
 	data, err := sonic.Marshal(entry)
 	if err != nil {
 		return err
 	}
-	return r.client.HSet(r.ctx, "ips_webhook2_whitelist", ip, data).Err()
+	return r.client.HSet(r.ctx, key, ip, data).Err()
 }
 
 // WhitelistIPIfAbsent writes entry only when ip has no whitelist entry yet
 // (atomic HSETNX) and reports whether it was created.
 func (r *RedisRepository) WhitelistIPIfAbsent(ip string, entry models.WhitelistEntry) (bool, error) {
+	return r.WhitelistIPIfAbsentIn(models.Whitelist.Key, ip, entry)
+}
+
+func (r *RedisRepository) WhitelistIPIfAbsentIn(key, ip string, entry models.WhitelistEntry) (bool, error) {
 	data, err := sonic.Marshal(entry)
 	if err != nil {
 		return false, err
 	}
-	return r.client.HSetNX(r.ctx, "ips_webhook2_whitelist", ip, data).Result()
+	return r.client.HSetNX(r.ctx, key, ip, data).Result()
 }
 
 func (r *RedisRepository) RemoveFromWhitelist(ip string) error {
-	return r.client.HDel(r.ctx, "ips_webhook2_whitelist", ip).Err()
+	return r.RemoveFromWhitelistIn(models.Whitelist.Key, ip)
+}
+
+func (r *RedisRepository) RemoveFromWhitelistIn(key, ip string) error {
+	return r.client.HDel(r.ctx, key, ip).Err()
 }
 
 func (r *RedisRepository) GetExcludedEntries() (map[string]models.ExcludedEntry, error) {

@@ -24,6 +24,7 @@ var PermissionCatalog = []Permission{
 	{Key: "view_audit_logs", Label: "System audit logs", Group: "Read", Description: "Read authentication, access and configuration activity."},
 	{Key: "view_event_logs", Label: "Event logs", Group: "Read", Description: "Read blocking, whitelist and exclusion activity."},
 	{Key: "view_whitelist", Label: "Whitelist", Group: "Read", Description: "Read whitelist entries."},
+	{Key: "view_whitelist2", Label: "Whitelist 2", Group: "Read", Description: "Read whitelist 2 entries and its feed."},
 	{Key: "view_excluded", Label: "Exclusions", Group: "Read", Description: "Read exclusions and external sources."},
 	{Key: "view_settings", Label: "Settings", Group: "Read", Description: "Read integration settings without revealing secrets."},
 	{Key: "view_admins", Label: "Accounts", Group: "Read", Description: "Read account metadata, never passwords or MFA secrets."},
@@ -34,6 +35,8 @@ var PermissionCatalog = []Permission{
 	{Key: "unblock_ips", Label: "Unblock addresses", Group: "Enforcement", Description: "Remove individual and bulk blocks."},
 	{Key: "whitelist_ips", Label: "Create whitelist entries", Group: "Enforcement", Description: "Add whitelist entries without deleting existing entries."},
 	{Key: "manage_whitelist", Label: "Manage whitelist", Group: "Enforcement", Description: "Add and remove whitelist entries."},
+	{Key: "whitelist2_ips", Label: "Create whitelist 2 entries", Group: "Enforcement", Description: "Add whitelist 2 entries without deleting existing entries."},
+	{Key: "manage_whitelist2", Label: "Manage whitelist 2", Group: "Enforcement", Description: "Add and remove whitelist 2 entries."},
 	{Key: "exclude_ips", Label: "Create exclusions", Group: "Enforcement", Description: "Add IP, subnet or domain exclusions."},
 	{Key: "manage_excluded", Label: "Manage exclusions and sources", Group: "Enforcement", Description: "Add/remove exclusions and configure or refresh external sources."},
 	{Key: "manage_views", Label: "Save dashboard views", Group: "Workspace", Description: "Create and delete personal saved filters."},
@@ -203,7 +206,7 @@ func IntersectPermissions(tokenPermissions, ownerPermissions string) string {
 
 var EventActions = []string{
 	"BLOCK", "BULK_BLOCK", "BLOCK_PERSISTENT", "BLOCK_EPHEMERAL", "UNBLOCK",
-	"WHITELIST", "UNWHITELIST", "EXCLUDE", "UNEXCLUDE",
+	"WHITELIST", "UNWHITELIST", "WHITELIST2", "UNWHITELIST2", "EXCLUDE", "UNEXCLUDE",
 }
 
 func IsEventAction(action string) bool {
