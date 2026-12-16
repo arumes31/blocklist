@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -347,6 +348,10 @@ func (h *APIHandler) DeleteOutboundWebhook(c *gin.Context) {
 		return
 	}
 	if err := h.pgRepo.DeleteOutboundWebhook(id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			c.Status(http.StatusNotFound) // nothing deleted, so nothing to audit
+			return
+		}
 		c.Status(http.StatusInternalServerError)
 		return
 	}

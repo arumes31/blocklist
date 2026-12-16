@@ -684,6 +684,7 @@ local newExp = ARGV[4]
 local count = (#ARGV - 4) / 2
 
 local applied = 0
+local done = {}
 for i = 1, count do
     local ip = ARGV[4 + (i-1)*2 + 1]
     local entry = ARGV[4 + (i-1)*2 + 2]
@@ -692,6 +693,7 @@ for i = 1, count do
         redis.call('ZADD', 'ips_by_ts', ts, ip)
         redis.call('HINCRBY', 'ips_ban_counts', ip, 1)
         applied = applied + 1
+        done[applied] = ip
     end
 end
 
@@ -702,7 +704,7 @@ if applied > 0 then
     redis.call('EXPIRE', dayBucket, 604800)
     redis.call('INCRBY', 'stats:total_ever', applied)
 end
-return applied
+return done
 `
 
 var bulkUnblockAtomicScript = `
@@ -755,13 +757,14 @@ func (r *RedisRepository) ExecUnblockAtomic(ip string) error {
 // ExecBulkBlockAtomic executes atomic block writes for multiple IPs using a
 // single Lua script. All entries share one expiry; an address whose existing
 // block lasts longer is left unchanged.
-func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPEntry, now time.Time) error {
+// It returns the addresses the script actually wrote.
+func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPEntry, now time.Time) ([]string, error) {
 	defer r.trackDuration("ExecBulkBlockAtomic", time.Now())
 	if len(ips) != len(entries) {
-		return fmt.Errorf("length mismatch: ips (%d) != entries (%d)", len(ips), len(entries))
+		return nil, fmt.Errorf("length mismatch: ips (%d) != entries (%d)", len(ips), len(entries))
 	}
 	if len(ips) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	hourKey := fmt.Sprintf("stats:hour:%s", now.UTC().Format("2006010215"))
@@ -776,17 +779,17 @@ func (r *RedisRepository) ExecBulkBlockAtomic(ips []string, entries []models.IPE
 
 	for i, ip := range ips {
 		if entries[i].ExpiresAt != entries[0].ExpiresAt {
-			return fmt.Errorf("bulk block entries must share one expiry")
+			return nil, fmt.Errorf("bulk block entries must share one expiry")
 		}
 		data, err := sonic.Marshal(entries[i])
 		if err != nil {
-			return err
+			return nil, err
 		}
 		args[4+i*2] = ip
 		args[4+i*2+1] = string(data)
 	}
 
-	return r.client.Eval(r.ctx, bulkBlockAtomicScript, []string{}, args...).Err()
+	return r.client.Eval(r.ctx, bulkBlockAtomicScript, []string{}, args...).StringSlice()
 }
 
 // ExecBulkUnblockAtomic executes atomic unblocks for multiple IPs using a single Lua script

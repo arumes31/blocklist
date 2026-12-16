@@ -379,9 +379,16 @@ func (p *PostgresRepository) CreateOutboundWebhook(wh models.OutboundWebhook) (i
 	return id, err
 }
 
+// DeleteOutboundWebhook deletes a webhook; sql.ErrNoRows means none matched.
 func (p *PostgresRepository) DeleteOutboundWebhook(id int) error {
-	_, err := p.db.Exec("DELETE FROM outbound_webhooks WHERE id = $1", id)
-	return err
+	result, err := p.db.Exec("DELETE FROM outbound_webhooks WHERE id = $1", id)
+	if err != nil {
+		return err
+	}
+	if count, err := result.RowsAffected(); err != nil || count == 0 {
+		return errors.Join(err, sql.ErrNoRows)
+	}
+	return nil
 }
 
 func (p *PostgresRepository) CreatePersistentBlock(ip string, entry models.IPEntry) error {

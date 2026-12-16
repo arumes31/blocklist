@@ -458,7 +458,7 @@ the login rate limit.
 | Endpoint | Purpose / access |
 | --- | --- |
 | `GET /health` | Health check; no account authentication |
-| `GET /api/v1/raw` | Public newline-separated blocked IPs; no account authentication. Expired blocks are left out at once |
+| `GET /api/v1/raw` | Public newline-separated blocked IPs; no account authentication. Expired blocks are left out without waiting for cleanup (the feed is cached for 5 seconds) |
 | `GET /api/v1/ips` | Paginated, filtered block records; `view_ips` |
 | `GET /api/v1/ips_list` | Complete JSON object keyed by IP, with entry metadata; `view_ips` |
 | `GET /api/v1/ips/:ip/details` | IP details and retained activity; `view_ips` |

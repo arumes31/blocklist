@@ -43,7 +43,9 @@ func TestRedisRepository_StatBucketsExpireAndSlide(t *testing.T) {
 	dayKey := "stats:day:" + now.Format("20060102")
 
 	require.NoError(t, repo.ExecBlockAtomic("192.0.2.1", models.IPEntry{}, now))
-	require.NoError(t, repo.ExecBulkBlockAtomic([]string{"192.0.2.2"}, []models.IPEntry{{}}, now))
+	written, err := repo.ExecBulkBlockAtomic([]string{"192.0.2.1", "192.0.2.2"}, []models.IPEntry{{ExpiresAt: "2999-01-01 00:00:00 UTC"}, {ExpiresAt: "2999-01-01 00:00:00 UTC"}}, now)
+	require.NoError(t, err)
+	require.Equal(t, []string{"192.0.2.2"}, written, "the permanent block is kept and not reported as written")
 	require.Positive(t, mr.TTL(hourKey))
 	require.Positive(t, mr.TTL(dayKey))
 

@@ -1269,8 +1269,21 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 	}
 
 	// Enforce first, so the audit log never records a block Redis refused.
-	if err := s.redisRepo.ExecBulkBlockAtomic(validIPs, validEntries, now); err != nil {
+	written, err := s.redisRepo.ExecBulkBlockAtomic(validIPs, validEntries, now)
+	if err != nil {
 		return nil, err
+	}
+	// Report what the script wrote: a longer block may have appeared since the check above.
+	keptIPs, keptEntries := validIPs[:0], validEntries[:0]
+	for i, ip := range validIPs {
+		if slices.Contains(written, ip) {
+			keptIPs = append(keptIPs, ip)
+			keptEntries = append(keptEntries, validEntries[i])
+		}
+	}
+	validIPs, validEntries = keptIPs, keptEntries
+	if len(validIPs) == 0 {
+		return nil, nil
 	}
 	action := "BLOCK_EPHEMERAL"
 	if persist {
@@ -1288,8 +1301,9 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 		applied[ip] = validEntries[i]
 	}
 	go func() {
-		for ip, entry := range applied {
-			s.notifyEvent("block", ip, &entry, addedBy)
+		// The slices, not the returned map: the caller owns that.
+		for i, ip := range validIPs {
+			s.notifyEvent("block", ip, &validEntries[i], addedBy)
 		}
 	}()
 	return applied, nil
