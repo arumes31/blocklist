@@ -247,7 +247,9 @@ func (h *APIHandler) handleWebhookWhitelistIn(c *gin.Context, list models.Whitel
 		entry.Reason = "Webhook Whitelist"
 	}
 
-	if strings.HasPrefix(data.Act, "self") {
+	if list.TTL > 0 {
+		entry.ExpiresAt = now.Add(list.TTL).Format(time.RFC3339)
+	} else if strings.HasPrefix(data.Act, "self") {
 		entry.ExpiresAt = now.Add(24 * time.Hour).Format(time.RFC3339)
 	}
 
@@ -256,14 +258,22 @@ func (h *APIHandler) handleWebhookWhitelistIn(c *gin.Context, list models.Whitel
 	// makes the check and write one atomic step.
 	var err error
 	created := true
+	refreshed := false
 	if h.can(c, list.ManagePerm) {
 		err = h.redisRepo.WhitelistIPIn(list.Key, data.IP, entry)
+	} else if list.TTL > 0 {
+		created, err = h.redisRepo.WhitelistIPOrRefreshIn(list.Key, data.IP, entry)
+		refreshed = !created
 	} else {
 		created, err = h.redisRepo.WhitelistIPIfAbsentIn(list.Key, data.IP, entry)
 	}
 	if err != nil {
 		zlog.Error().Err(err).Str("ip", data.IP).Str("by", addedBy).Msg("Webhook whitelist failed")
 		c.JSON(http.StatusInternalServerError, gin.H{"status": fmt.Sprintf("Whitelist failed: %v", err)})
+		return
+	}
+	if refreshed {
+		c.JSON(http.StatusOK, gin.H{"status": "IP whitelist refreshed", "ip": data.IP, "expires_at": entry.ExpiresAt})
 		return
 	}
 	if !created {

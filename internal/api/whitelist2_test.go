@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"blocklist/internal/models"
 
@@ -104,7 +105,10 @@ func TestWhitelist2PermissionsAreIsolated(t *testing.T) {
 
 func TestWhitelist2ReadRoutesUseOwnList(t *testing.T) {
 	hd, rRepo, _, _, _ := setupTest()
-	rRepo.On("GetWhitelistedIPsIn", models.Whitelist2.Key).Return(map[string]models.WhitelistEntry{"203.0.113.9": {Reason: "feed"}}, nil)
+	rRepo.On("GetWhitelistedIPsIn", models.Whitelist2.Key).Return(map[string]models.WhitelistEntry{
+		"203.0.113.9":  {Reason: "feed", ExpiresAt: time.Now().Add(time.Hour).Format(time.RFC3339)},
+		"203.0.113.10": {Reason: "stale", ExpiresAt: time.Now().Add(-time.Minute).Format(time.RFC3339)},
+	}, nil)
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/whitelists2-raw", nil)
@@ -123,9 +127,10 @@ func TestWhitelist2AddKeepsWhitelistRules(t *testing.T) {
 	w := postJSON(add, "moderator", "gui_read,whitelist2_ips", `{"ip":"0.0.0.0/0","note":"all"}`)
 	assert.Equal(t, http.StatusBadRequest, w.Code, "broad prefix")
 
-	ipService.On("WhitelistIPIfAbsentIn", mock.Anything, wl2, "198.51.100.7", "x", "moderator", "").Return(false, nil).Once()
+	// The service refreshes an existing whitelist 2 entry and reports success.
+	ipService.On("WhitelistIPIfAbsentIn", mock.Anything, wl2, "198.51.100.7", "x", "moderator", "").Return(true, nil).Once()
 	w = postJSON(add, "moderator", "gui_read,whitelist2_ips", `{"ip":"198.51.100.7","note":"x"}`)
-	assert.Equal(t, http.StatusConflict, w.Code, "add-only may not replace")
+	assert.Equal(t, http.StatusOK, w.Code, "add-only refresh")
 
 	// manage_whitelist (list 1) does not upgrade a whitelist2 add-only caller.
 	ipService.On("WhitelistIPIfAbsentIn", mock.Anything, wl2, "198.51.100.8", "x", "editor", "").Return(true, nil).Once()
@@ -151,14 +156,17 @@ func TestWhitelist2WebhookActions(t *testing.T) {
 		assert.Equal(t, "whitelist2_ips", perm, act)
 	}
 
-	rRepo.On("WhitelistIPIfAbsentIn", models.Whitelist2.Key, "198.51.100.7", mock.Anything).Return(false, nil).Once()
+	rRepo.On("WhitelistIPOrRefreshIn", models.Whitelist2.Key, "198.51.100.7", mock.MatchedBy(func(e models.WhitelistEntry) bool {
+		exp, err := time.Parse(time.RFC3339, e.ExpiresAt)
+		return err == nil && time.Until(exp) > 2*time.Hour+59*time.Minute && time.Until(exp) <= 3*time.Hour
+	})).Return(false, nil).Once()
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
 	c.Set("permissions", "whitelist2_ips")
 	h.dispatchWebhook(c, "edge", webhookRequest{IP: "198.51.100.7", Act: "selfwhitelist2"}, "198.51.100.7")
 	assert.Equal(t, http.StatusOK, w.Code)
-	assert.Contains(t, w.Body.String(), "already whitelisted")
+	assert.Contains(t, w.Body.String(), "refreshed")
 	rRepo.AssertNotCalled(t, "WhitelistIPIfAbsent", mock.Anything, mock.Anything)
 	rRepo.AssertExpectations(t)
 }

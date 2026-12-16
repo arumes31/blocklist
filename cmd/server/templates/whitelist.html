@@ -13,7 +13,7 @@
     {{ template "app_navigation.html" . }}
     <div id="toast-container"></div>
     <header class="header-container">
-        <div class="page-heading"><h1>IP {{ .list.Label }}</h1><p class="page-description">{{ if eq .list.Name "whitelist" }}Manage trusted addresses and their access expiry.{{ else }}A separate address list published as its own feed. It does not affect blocking.{{ end }}</p></div>
+        <div class="page-heading"><h1>IP {{ .list.Label }}</h1><p class="page-description">{{ if eq .list.Name "whitelist" }}Manage trusted addresses and their access expiry.{{ else }}A separate address list published as its own feed. It does not affect blocking. Entries expire {{ .list.TTL }} after they were last added; adding an address again refreshes it.{{ end }}</p></div>
         <div class="page-actions"><span class="status-chip">Total IPs: {{ len .whitelisted_ips }}</span></div>
     </header>
     
@@ -21,7 +21,7 @@
         <div class="table-card entry-panel form-row" {{ if not (or (eq .username .admin_username) (hasPerm .permissions .list.ManagePerm) (hasPerm .permissions .list.AddOnlyPerm)) }}hidden{{ end }}>
             <input aria-label="Enter IP to whitelist" type="text" id="whitelistIP" class="filter-input" style="flex: 1; max-width: 300px;" placeholder="Enter IP to whitelist">
             <input aria-label="Enter Reason" type="text" id="whitelistReason" class="filter-input" style="flex: 1; max-width: 400px;" placeholder="Enter Reason">
-            <select id="expiryType" aria-label="Whitelist expiry" class="filter-input" style="max-width: 140px;" data-on-change="toggleExpiryInput">
+            <select id="expiryType" aria-label="Whitelist expiry" class="filter-input" style="max-width: 140px;" data-on-change="toggleExpiryInput"{{ if .list.TTL }} hidden{{ end }}>
                 <option value="never">Never</option>
                 <option value="custom">Custom</option>
             </select>

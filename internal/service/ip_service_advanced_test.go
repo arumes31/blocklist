@@ -377,3 +377,39 @@ func TestRemoveWhitelistCanonicalizesAddress(t *testing.T) {
 		assert.False(t, mr.Exists(list.Key), list.Name)
 	}
 }
+
+// Whitelist 2 entries expire 3h after their last add; re-adding refreshes the
+// expiry (also for create-only callers) and keeps the original reason.
+func TestWhitelist2EntriesExpireAndRefresh(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+	repo := svc.redisRepo
+
+	created, err := svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist2, "198.51.100.7", "first", "tester", "2099-01-01T00:00:00Z")
+	assert.NoError(t, err)
+	assert.True(t, created)
+	entries, _ := repo.GetWhitelistedIPsIn(models.Whitelist2.Key)
+	exp, err := time.Parse(time.RFC3339, entries["198.51.100.7"].ExpiresAt)
+	assert.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(3*time.Hour), exp, time.Minute, "requested expiry is ignored")
+
+	// Age the entry, then refresh it.
+	stale := entries["198.51.100.7"]
+	stale.ExpiresAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	assert.NoError(t, repo.WhitelistIPIn(models.Whitelist2.Key, "198.51.100.7", stale))
+	ok, err := svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist2, "198.51.100.7", "second", "other", "")
+	assert.NoError(t, err)
+	assert.True(t, ok, "refresh reports success")
+	entries, _ = repo.GetWhitelistedIPsIn(models.Whitelist2.Key)
+	exp, _ = time.Parse(time.RFC3339, entries["198.51.100.7"].ExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(3*time.Hour), exp, time.Minute)
+	assert.Equal(t, "first", entries["198.51.100.7"].Reason)
+
+	// The whitelist keeps its create-only behaviour.
+	_, err = svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist, "198.51.100.8", "a", "tester", "")
+	assert.NoError(t, err)
+	created, err = svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist, "198.51.100.8", "b", "tester", "")
+	assert.NoError(t, err)
+	assert.False(t, created)
+}

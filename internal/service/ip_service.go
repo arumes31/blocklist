@@ -1643,7 +1643,7 @@ func (s *IPService) WhitelistIPIn(ctx context.Context, list models.WhitelistList
 	if err := checkPolicyInput(ip, reason, false); err != nil {
 		return err
 	}
-	entry := s.whitelistEntry(ip, reason, username, expiresAt)
+	entry := s.whitelistEntry(ip, reason, username, listExpiry(list, expiresAt))
 	if err := s.redisRepo.WhitelistIPIn(list.Key, ip, entry); err != nil {
 		return err
 	}
@@ -1665,11 +1665,27 @@ func (s *IPService) WhitelistIPIfAbsentIn(ctx context.Context, list models.White
 	if err := checkPolicyInput(ip, reason, true); err != nil {
 		return false, err
 	}
-	created, err := s.redisRepo.WhitelistIPIfAbsentIn(list.Key, ip, s.whitelistEntry(ip, reason, username, expiresAt))
+	entry := s.whitelistEntry(ip, reason, username, listExpiry(list, expiresAt))
+	var created bool
+	var err error
+	if list.TTL > 0 {
+		// Refreshing only moves expiry forward, so create-only callers may do it.
+		created, err = s.redisRepo.WhitelistIPOrRefreshIn(list.Key, ip, entry)
+	} else {
+		created, err = s.redisRepo.WhitelistIPIfAbsentIn(list.Key, ip, entry)
+	}
 	if err == nil && created && s.pgRepo != nil {
 		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, reason), list.AddAction)
 	}
-	return created, err
+	return created || (err == nil && list.TTL > 0), err
+}
+
+// listExpiry fixes the expiry of TTL lists to TTL from now, ignoring requested.
+func listExpiry(list models.WhitelistList, requested string) string {
+	if list.TTL > 0 {
+		return time.Now().UTC().Add(list.TTL).Format(time.RFC3339)
+	}
+	return requested
 }
 
 // RemoveWhitelist removes an IP from the whitelist.

@@ -409,7 +409,10 @@ deleting only the local record can allow recreation at the next eligible sign-in
   bypass login, role checks or API-token authorization.
 - **Whitelist 2:** a second, independent address list (`/whitelist2`) with the
   same endpoints, validation and expiry as the whitelist, published as its own
-  feed. It does **not** exempt addresses from blocking. It has its own
+  feed. It does **not** exempt addresses from blocking. Every entry expires 3 hours
+  after it was last added; adding it again (UI, API or `whitelist2` webhook, also
+  with create-only `whitelist2_ips`) refreshes it, and the raw feed drops expired
+  entries immediately. It has its own
   permissions (`view_whitelist2`, create-only `whitelist2_ips`,
   `manage_whitelist2`); no built-in role grants them and `view_ips` does not
   give access to its feed. Its changes (`WHITELIST2` / `UNWHITELIST2`) are

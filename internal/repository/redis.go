@@ -308,6 +308,26 @@ func (r *RedisRepository) WhitelistIPIfAbsentIn(key, ip string, entry models.Whi
 	return r.client.HSetNX(r.ctx, key, ip, data).Result()
 }
 
+// WhitelistIPOrRefreshIn creates entry, or for an existing entry only moves its
+// expiry to entry.ExpiresAt (keeping reason and author). It reports whether the
+// entry was created.
+func (r *RedisRepository) WhitelistIPOrRefreshIn(key, ip string, entry models.WhitelistEntry) (bool, error) {
+	created, err := r.WhitelistIPIfAbsentIn(key, ip, entry)
+	if err != nil || created {
+		return created, err
+	}
+	raw, err := r.client.HGet(r.ctx, key, ip).Result()
+	if err != nil {
+		return false, err
+	}
+	var existing models.WhitelistEntry
+	if err := sonic.UnmarshalString(raw, &existing); err != nil {
+		return false, err
+	}
+	existing.ExpiresAt = entry.ExpiresAt
+	return false, r.WhitelistIPIn(key, ip, existing)
+}
+
 func (r *RedisRepository) RemoveFromWhitelist(ip string) error {
 	return r.RemoveFromWhitelistIn(models.Whitelist.Key, ip)
 }

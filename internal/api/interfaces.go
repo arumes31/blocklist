@@ -66,6 +66,7 @@ type RedisRepositoryProvider interface {
 	RemoveFromWhitelist(ip string) error
 	WhitelistIPIn(key, ip string, entry models.WhitelistEntry) error
 	WhitelistIPIfAbsentIn(key, ip string, entry models.WhitelistEntry) (bool, error)
+	WhitelistIPOrRefreshIn(key, ip string, entry models.WhitelistEntry) (bool, error)
 	GetExcludedEntries() (map[string]models.ExcludedEntry, error)
 	AddExcluded(value string, entry models.ExcludedEntry) error
 	RemoveExcluded(value string) error

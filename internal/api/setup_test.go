@@ -579,3 +579,8 @@ func (m *MockRedisRepo) WhitelistIPIfAbsentIn(key, ip string, entry models.White
 	args := m.Called(key, ip, entry)
 	return args.Bool(0), args.Error(1)
 }
+
+func (m *MockRedisRepo) WhitelistIPOrRefreshIn(key, ip string, entry models.WhitelistEntry) (bool, error) {
+	args := m.Called(key, ip, entry)
+	return args.Bool(0), args.Error(1)
+}

@@ -575,7 +575,12 @@ func (h *APIHandler) rawWhitelists(c *gin.Context, list models.WhitelistList) {
 	}
 
 	var lines []string
-	for ip := range items {
+	now := time.Now()
+	for ip, entry := range items {
+		// Do not wait for the cleanup job: an expired entry leaves the feed at once.
+		if exp, err := time.Parse(time.RFC3339, entry.ExpiresAt); err == nil && !now.Before(exp) {
+			continue
+		}
 		lines = append(lines, ip)
 	}
 	c.String(http.StatusOK, strings.Join(lines, "\n"))
