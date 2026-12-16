@@ -279,7 +279,7 @@ func (s *IPService) whitelisted(ipStr string, ip netip.Addr, whitelist map[strin
 			if s.redisRepo != nil {
 				// A renewal written since the snapshot is kept, but this
 				// decision still uses the snapshot; the next check sees it.
-				_, _ = s.redisRepo.RemoveIfUnchanged("ips_webhook2_whitelist", key, entry.Timestamp, entry.ExpiresAt)
+				_, _ = s.redisRepo.RemoveIfUnchanged(models.Whitelist.Key, key, entry.Timestamp, entry.ExpiresAt)
 			}
 			return false
 		}
@@ -1634,16 +1634,21 @@ func (s *IPService) whitelistEntry(ip, reason, username, expiresAt string) model
 
 // WhitelistIP adds or replaces a whitelist entry.
 func (s *IPService) WhitelistIP(ctx context.Context, ip string, reason string, username string, expiresAt string) error {
+	return s.WhitelistIPIn(ctx, models.Whitelist, ip, reason, username, expiresAt)
+}
+
+// WhitelistIPIn adds or replaces an entry on list.
+func (s *IPService) WhitelistIPIn(ctx context.Context, list models.WhitelistList, ip string, reason string, username string, expiresAt string) error {
 	ip = CanonicalWhitelistKey(ip)
 	if err := checkPolicyInput(ip, reason, false); err != nil {
 		return err
 	}
-	entry := s.whitelistEntry(ip, reason, username, expiresAt)
-	if err := s.redisRepo.WhitelistIP(ip, entry); err != nil {
+	entry := s.whitelistEntry(ip, reason, username, listExpiry(list, expiresAt))
+	if err := s.redisRepo.WhitelistIPIn(list.Key, ip, entry); err != nil {
 		return err
 	}
 	if s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.LogAction(username, "WHITELIST", ip, reason), "WHITELIST")
+		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, reason), list.AddAction)
 	}
 	return nil
 }
@@ -1651,23 +1656,50 @@ func (s *IPService) WhitelistIP(ctx context.Context, ip string, reason string, u
 // WhitelistIPIfAbsent is WhitelistIP for create-only callers: it atomically
 // refuses to replace an existing entry and reports whether one was created.
 func (s *IPService) WhitelistIPIfAbsent(ctx context.Context, ip string, reason string, username string, expiresAt string) (bool, error) {
+	return s.WhitelistIPIfAbsentIn(ctx, models.Whitelist, ip, reason, username, expiresAt)
+}
+
+// WhitelistIPIfAbsentIn is WhitelistIPIfAbsent on list.
+func (s *IPService) WhitelistIPIfAbsentIn(ctx context.Context, list models.WhitelistList, ip string, reason string, username string, expiresAt string) (bool, error) {
 	ip = CanonicalWhitelistKey(ip)
 	if err := checkPolicyInput(ip, reason, true); err != nil {
 		return false, err
 	}
-	created, err := s.redisRepo.WhitelistIPIfAbsent(ip, s.whitelistEntry(ip, reason, username, expiresAt))
-	if err == nil && created && s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.LogAction(username, "WHITELIST", ip, reason), "WHITELIST")
+	entry := s.whitelistEntry(ip, reason, username, listExpiry(list, expiresAt))
+	var created bool
+	var err error
+	if list.TTL > 0 {
+		// Refreshing only moves expiry forward, so create-only callers may do it.
+		created, err = s.redisRepo.WhitelistIPOrRefreshIn(list.Key, ip, entry)
+	} else {
+		created, err = s.redisRepo.WhitelistIPIfAbsentIn(list.Key, ip, entry)
 	}
-	return created, err
+	if err == nil && created && s.pgRepo != nil {
+		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, reason), list.AddAction)
+	}
+	return created || (err == nil && list.TTL > 0), err
+}
+
+// listExpiry fixes the expiry of TTL lists to TTL from now, ignoring requested.
+func listExpiry(list models.WhitelistList, requested string) string {
+	if list.TTL > 0 {
+		return time.Now().UTC().Add(list.TTL).Format(time.RFC3339)
+	}
+	return requested
 }
 
 // RemoveWhitelist removes an IP from the whitelist.
 func (s *IPService) RemoveWhitelist(ctx context.Context, ip string, username string) error {
+	return s.RemoveWhitelistIn(ctx, models.Whitelist, ip, username)
+}
+
+// RemoveWhitelistIn removes an IP from list.
+func (s *IPService) RemoveWhitelistIn(ctx context.Context, list models.WhitelistList, ip string, username string) error {
+	ip = CanonicalWhitelistKey(ip)
 	if s.pgRepo != nil {
-		_ = s.pgRepo.LogAction(username, "UNWHITELIST", ip, "")
+		_ = s.pgRepo.LogAction(username, list.RemoveAction, ip, "")
 	}
-	return s.redisRepo.RemoveFromWhitelist(ip)
+	return s.redisRepo.RemoveFromWhitelistIn(list.Key, ip)
 }
 
 // AddExcluded adds a value (IP, CIDR, or FQDN) to the excluded list. The type is

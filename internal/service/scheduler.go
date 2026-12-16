@@ -2,6 +2,7 @@ package service
 
 import (
 	"blocklist/internal/config"
+	"blocklist/internal/models"
 	"blocklist/internal/repository"
 	"context"
 	"github.com/bytedance/sonic"
@@ -79,7 +80,8 @@ func (s *SchedulerService) Start() {
 				}
 				if acquired {
 					s.CleanOldIPs("ips")
-					s.CleanOldIPs("ips_webhook2_whitelist")
+					s.CleanOldIPs(models.Whitelist.Key)
+					s.CleanOldIPs(models.Whitelist2.Key)
 					s.CleanOldIPs("ips_webhook2_excluded")
 
 					// Refresh excluded FQDN resolutions (and surface failures).

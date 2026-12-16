@@ -351,3 +351,84 @@ func TestBulkUnblock_EdgeCases(t *testing.T) {
 		assert.False(t, svc.IsBlocked("150.0.199.1"))
 	})
 }
+
+// Whitelist 2 is a feed only: its entries never exempt an address from blocking.
+func TestWhitelist2DoesNotExemptFromBlocking(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+
+	assert.NoError(t, svc.WhitelistIPIn(ctx, models.Whitelist2, "198.51.100.7", "feed", "tester", ""))
+	assert.True(t, mr.Exists(models.Whitelist2.Key))
+	assert.False(t, mr.Exists(models.Whitelist.Key))
+	assert.True(t, svc.IsValidIP("198.51.100.7"), "whitelist2 entry must not make the IP unblockable")
+
+	assert.NoError(t, svc.RemoveWhitelistIn(ctx, models.Whitelist2, "198.51.100.7", "tester"))
+	assert.False(t, mr.Exists(models.Whitelist2.Key))
+}
+
+func TestRemoveWhitelistCanonicalizesAddress(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+	for _, list := range []models.WhitelistList{models.Whitelist, models.Whitelist2} {
+		assert.NoError(t, svc.WhitelistIPIn(ctx, list, "2001:0db8::1", "x", "tester", ""))
+		assert.NoError(t, svc.RemoveWhitelistIn(ctx, list, "2001:0db8::1", "tester"))
+		assert.False(t, mr.Exists(list.Key), list.Name)
+	}
+}
+
+// Whitelist 2 entries expire 3h after their last add; re-adding refreshes the
+// expiry (also for create-only callers) and keeps the original reason.
+func TestWhitelist2EntriesExpireAndRefresh(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+	repo := svc.redisRepo
+
+	created, err := svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist2, "198.51.100.7", "first", "tester", "2099-01-01T00:00:00Z")
+	assert.NoError(t, err)
+	assert.True(t, created)
+	entries, _ := repo.GetWhitelistedIPsIn(models.Whitelist2.Key)
+	exp, err := time.Parse(time.RFC3339, entries["198.51.100.7"].ExpiresAt)
+	assert.NoError(t, err)
+	assert.WithinDuration(t, time.Now().Add(3*time.Hour), exp, time.Minute, "requested expiry is ignored")
+
+	// Age the entry, then refresh it.
+	stale := entries["198.51.100.7"]
+	stale.ExpiresAt = time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
+	assert.NoError(t, repo.WhitelistIPIn(models.Whitelist2.Key, "198.51.100.7", stale))
+	ok, err := svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist2, "198.51.100.7", "second", "other", "")
+	assert.NoError(t, err)
+	assert.True(t, ok, "refresh reports success")
+	entries, _ = repo.GetWhitelistedIPsIn(models.Whitelist2.Key)
+	exp, _ = time.Parse(time.RFC3339, entries["198.51.100.7"].ExpiresAt)
+	assert.WithinDuration(t, time.Now().Add(3*time.Hour), exp, time.Minute)
+	assert.Equal(t, "first", entries["198.51.100.7"].Reason)
+
+	// The whitelist keeps its create-only behaviour.
+	_, err = svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist, "198.51.100.8", "a", "tester", "")
+	assert.NoError(t, err)
+	created, err = svc.WhitelistIPIfAbsentIn(ctx, models.Whitelist, "198.51.100.8", "b", "tester", "")
+	assert.NoError(t, err)
+	assert.False(t, created)
+}
+
+// A stale refresh never shortens a newer expiry, and refresh keeps a manager's edit.
+func TestWhitelist2RefreshOnlyExtends(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	repo := svc.redisRepo
+	key := models.Whitelist2.Key
+	later := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339)
+	earlier := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+
+	assert.NoError(t, repo.WhitelistIPIn(key, "198.51.100.9", models.WhitelistEntry{Reason: "edited", AddedBy: "manager", ExpiresAt: later}))
+	created, err := repo.WhitelistIPOrRefreshIn(key, "198.51.100.9", models.WhitelistEntry{Reason: "stale", ExpiresAt: earlier})
+	assert.NoError(t, err)
+	assert.False(t, created)
+	entries, _ := repo.GetWhitelistedIPsIn(key)
+	assert.Equal(t, later, entries["198.51.100.9"].ExpiresAt)
+	assert.Equal(t, "edited", entries["198.51.100.9"].Reason)
+	assert.Equal(t, "manager", entries["198.51.100.9"].AddedBy)
+}

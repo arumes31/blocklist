@@ -10,7 +10,7 @@ test('role create, permission count, discard, update, and delete persist', async
   await page.getByLabel('Description', {exact: true}).fill('UI test role');
   await page.locator('[name=permission][value=gui_read]').check();
   await page.locator('[name=permission][value=view_ips]').check();
-  await expect(page.locator('#permissionCount')).toHaveText('2 of 24 selected');
+  await expect(page.locator('#permissionCount')).toHaveText('2 of 27 selected');
   await page.locator('#saveRole').click();
   const option = page.locator(`[data-role-id="${name}"]`);
   await expect(option).toBeVisible();
