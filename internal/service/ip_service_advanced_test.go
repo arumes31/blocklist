@@ -366,3 +366,14 @@ func TestWhitelist2DoesNotExemptFromBlocking(t *testing.T) {
 	assert.NoError(t, svc.RemoveWhitelistIn(ctx, models.Whitelist2, "198.51.100.7", "tester"))
 	assert.False(t, mr.Exists(models.Whitelist2.Key))
 }
+
+func TestRemoveWhitelistCanonicalizesAddress(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	ctx := context.Background()
+	for _, list := range []models.WhitelistList{models.Whitelist, models.Whitelist2} {
+		assert.NoError(t, svc.WhitelistIPIn(ctx, list, "2001:0db8::1", "x", "tester", ""))
+		assert.NoError(t, svc.RemoveWhitelistIn(ctx, list, "2001:0db8::1", "tester"))
+		assert.False(t, mr.Exists(list.Key), list.Name)
+	}
+}

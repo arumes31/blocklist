@@ -204,9 +204,12 @@ func IntersectPermissions(tokenPermissions, ownerPermissions string) string {
 	return strings.Join(keys, ",")
 }
 
+// EventActions excludes WHITELIST2/UNWHITELIST2 on purpose: whitelist 2 activity
+// stays in the system audit log so view_ips/view_event_logs cannot read it and
+// it never counts against the per-IP event cap that protects enforcement history.
 var EventActions = []string{
 	"BLOCK", "BULK_BLOCK", "BLOCK_PERSISTENT", "BLOCK_EPHEMERAL", "UNBLOCK",
-	"WHITELIST", "UNWHITELIST", "WHITELIST2", "UNWHITELIST2", "EXCLUDE", "UNEXCLUDE",
+	"WHITELIST", "UNWHITELIST", "EXCLUDE", "UNEXCLUDE",
 }
 
 func IsEventAction(action string) bool {

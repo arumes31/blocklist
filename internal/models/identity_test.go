@@ -144,3 +144,12 @@ func TestLogCategoriesFailTowardSystem(t *testing.T) {
 		require.False(t, IsEventAction(action), action)
 	}
 }
+
+// Whitelist 2 activity must stay out of view_ips/view_event_logs history and the per-IP event cap.
+func TestEventActionsExcludeWhitelist2(t *testing.T) {
+	for _, action := range []string{Whitelist2.AddAction, Whitelist2.RemoveAction} {
+		if IsEventAction(action) {
+			t.Fatalf("%s must not be an event action", action)
+		}
+	}
+}

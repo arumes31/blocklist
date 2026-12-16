@@ -1679,6 +1679,7 @@ func (s *IPService) RemoveWhitelist(ctx context.Context, ip string, username str
 
 // RemoveWhitelistIn removes an IP from list.
 func (s *IPService) RemoveWhitelistIn(ctx context.Context, list models.WhitelistList, ip string, username string) error {
+	ip = CanonicalWhitelistKey(ip)
 	if s.pgRepo != nil {
 		_ = s.pgRepo.LogAction(username, list.RemoveAction, ip, "")
 	}

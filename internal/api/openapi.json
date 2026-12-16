@@ -284,7 +284,38 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "object",
+                    "properties": {
+                      "ip": {
+                        "type": "string"
+                      },
+                      "expires_in": {
+                        "type": "string",
+                        "description": "Remaining time, NEVER, EXPIRED or ERR"
+                      },
+                      "data": {
+                        "type": "object",
+                        "properties": {
+                          "timestamp": {
+                            "type": "string"
+                          },
+                          "geolocation": {
+                            "type": "object",
+                            "nullable": true
+                          },
+                          "added_by": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "expires_at": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               }

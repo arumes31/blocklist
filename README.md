@@ -412,7 +412,8 @@ deleting only the local record can allow recreation at the next eligible sign-in
   feed. It does **not** exempt addresses from blocking. It has its own
   permissions (`view_whitelist2`, create-only `whitelist2_ips`,
   `manage_whitelist2`); no built-in role grants them and `view_ips` does not
-  give access to its feed.
+  give access to its feed. Its changes (`WHITELIST2` / `UNWHITELIST2`) are
+  recorded in the system audit log, not in event logs or IP history.
 - **Excluded list:** protect IPs, CIDRs and domains from accidental blocking
   without granting additional application access. FQDNs use DNS resolution;
   wildcard domains use forward-confirmed reverse DNS.
