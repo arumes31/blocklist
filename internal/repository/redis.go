@@ -290,10 +290,6 @@ func (r *RedisRepository) CountTotalEver() (int, error) {
 	return v, e
 }
 
-func (r *RedisRepository) UnblockIP(ip string) error {
-	return r.client.HDel(r.ctx, "ips", ip).Err()
-}
-
 func (r *RedisRepository) GetWhitelistedIPs() (map[string]models.WhitelistEntry, error) {
 	return r.GetWhitelistedIPsIn(models.Whitelist.Key)
 }
@@ -813,10 +809,6 @@ func (r *RedisRepository) GetTrueRedisCount() (int, error) {
 func (r *RedisRepository) GetZSetCount() (int, error) {
 	v, err := r.client.ZCard(r.ctx, "ips_by_ts").Result()
 	return int(v), err
-}
-
-func (r *RedisRepository) IncrIPBanCount(ip string) (int64, error) {
-	return r.client.HIncrBy(r.ctx, "ips_ban_counts", ip, 1).Result()
 }
 
 func (r *RedisRepository) GetIPBanCount(ip string) (int64, error) {

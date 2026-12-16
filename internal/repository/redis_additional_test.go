@@ -113,15 +113,6 @@ func TestRedisRepository_AdditionalCoverage(t *testing.T) {
 		assert.Equal(t, float64(100), res[0].Score)
 	})
 
-	t.Run("UnblockIP", func(t *testing.T) {
-		_ = repo.BlockIP("4.4.4.4", models.IPEntry{Reason: "x"})
-		err := repo.UnblockIP("4.4.4.4")
-		assert.NoError(t, err)
-
-		e, _ := repo.GetIPEntry("4.4.4.4")
-		assert.Nil(t, e)
-	})
-
 	t.Run("Whitelist Operations", func(t *testing.T) {
 		err := repo.WhitelistIP("1.2.3.4", models.WhitelistEntry{Reason: "safe"})
 		assert.NoError(t, err)
@@ -238,7 +229,7 @@ func TestRedisRepository_AdditionalCoverage(t *testing.T) {
 	t.Run("Ban Count Helpers", func(t *testing.T) {
 		client.Del(ctx, "ips_ban_counts")
 
-		count, err := repo.IncrIPBanCount("8.8.8.8")
+		count, err := client.HIncrBy(ctx, "ips_ban_counts", "8.8.8.8", 1).Result()
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), count)
 

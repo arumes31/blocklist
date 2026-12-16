@@ -915,15 +915,6 @@ func (s *IPService) GetGeoIP(ipStr string) *models.GeoData {
 	return data
 }
 
-func (s *IPService) GetTotalCount(ctx context.Context) int {
-	if s.redisRepo != nil {
-		if c, err := s.redisRepo.GetZSetCount(); err == nil {
-			return c
-		}
-	}
-	return 0
-}
-
 // ListIPsPaginated shares complete search and cursor handling with advanced filters.
 func (s *IPService) ListIPsPaginated(ctx context.Context, limit int, cursor string, query string) ([]map[string]interface{}, string, int, error) {
 	return s.ListIPsPaginatedAdvanced(ctx, limit, cursor, query, "", "", "", "")

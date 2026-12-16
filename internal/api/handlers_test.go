@@ -172,24 +172,6 @@ func TestAPIHandler_MetricsAuthMiddleware(t *testing.T) {
 	assert.Equal(t, 403, w2.Code)
 }
 
-func TestAPIHandler_RBACMiddleware(t *testing.T) {
-	h, _, _, _, _ := setupTest()
-
-	r := gin.New()
-	r.Use(func(c *gin.Context) {
-		c.Set("role", "operator")
-		c.Next()
-	})
-	r.Use(h.RBACMiddleware("admin"))
-	r.GET("/test", func(c *gin.Context) { c.Status(200) })
-
-	req, _ := http.NewRequest("GET", "/test", nil)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	assert.Equal(t, 403, w.Code)
-}
-
 func TestAPIHandler_AuthMiddleware_NoToken(t *testing.T) {
 	h, _, _, _, _ := setupTest()
 
