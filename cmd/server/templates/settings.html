@@ -144,6 +144,8 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                             <label><input type="checkbox" class="token-perm" value="unblock_ips"> Unblock IPs</label>
                             <label><input type="checkbox" class="token-perm" value="whitelist_ips"> Whitelist
                                 IPs</label>
+                            <label><input type="checkbox" class="token-perm" value="view_whitelist2"> View Whitelist 2</label>
+                            <label><input type="checkbox" class="token-perm" value="whitelist2_ips"> Whitelist 2 IPs</label>
                             <label><input type="checkbox" class="token-perm" value="export_data"> Export Data</label>
                         </div>
                         <div style="margin-top: 10px; display: flex; gap: 10px; flex-wrap: wrap;">
@@ -206,6 +208,10 @@ actionunban = curl -X POST -H "Authorization: Bearer YOUR_TOKEN" -H "Content-Typ
                                                 value="unblock_ips"> Unblock</label>
                                         <label><input type="checkbox" class="token-edit-perm-{{ .ID }}"
                                                 value="whitelist_ips"> Whitelist IPs</label>
+                                        <label><input type="checkbox" class="token-edit-perm-{{ .ID }}"
+                                                value="view_whitelist2"> View Whitelist 2</label>
+                                        <label><input type="checkbox" class="token-edit-perm-{{ .ID }}"
+                                                value="whitelist2_ips"> Whitelist 2 IPs</label>
                                         <label><input type="checkbox" class="token-edit-perm-{{ .ID }}"
                                                 value="export_data"> Export</label>
                                     </div>

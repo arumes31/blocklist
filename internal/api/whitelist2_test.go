@@ -18,20 +18,27 @@ import (
 )
 
 func whitelistRouter(t *testing.T, perms string) *gin.Engine {
+	r, _ := whitelistRouterAs(t, "operator", perms)
+	return r
+}
+
+func whitelistRouterAs(t *testing.T, username, perms string) (*gin.Engine, *MockRedisRepo) {
 	t.Helper()
-	h, _, pg, _, ipService := setupTest()
+	h, rRepo, pg, _, ipService := setupTest()
 	pass := func(c *gin.Context) { c.Next() }
 	h.mainLimiter, h.loginLimiter, h.webhookLimiter = pass, pass, pass
-	pg.On("GetAdmin", "operator").Return(&models.AdminAccount{
-		Username: "operator", Role: "custom", Permissions: perms, SessionVersion: 1,
+	pg.On("GetAdmin", username).Return(&models.AdminAccount{
+		Username: username, Role: "custom", Permissions: perms, SessionVersion: 1,
 	}, nil)
 	ipService.On("IsBlocked", mock.Anything).Return(false)
 	r := gin.New()
+	r.SetFuncMap(GetFuncMap())
+	r.LoadHTMLGlob("../../cmd/server/templates/*")
 	r.Use(sessions.Sessions("mysession", cookie.NewStore([]byte("secret"))))
 	r.Use(func(c *gin.Context) {
 		s := sessions.Default(c)
 		s.Set("logged_in", true)
-		s.Set("username", "operator")
+		s.Set("username", username)
 		s.Set("client_ip", "127.0.0.1")
 		s.Set("role", "custom")
 		s.Set("permissions", perms)
@@ -39,7 +46,28 @@ func whitelistRouter(t *testing.T, perms string) *gin.Engine {
 		c.Next()
 	})
 	h.RegisterRoutes(r)
-	return r
+	return r, rRepo
+}
+
+// The page renders for a whitelist 2 user and for the bootstrap admin, which
+// bypasses permission checks even on installs seeded before whitelist 2 existed.
+func TestWhitelist2PageRenders(t *testing.T) {
+	for _, tc := range []struct{ user, perms string }{
+		{"operator", "gui_read,view_whitelist2"},
+		{"admin", "gui_read,view_ips"},
+	} {
+		r, rRepo := whitelistRouterAs(t, tc.user, tc.perms)
+		rRepo.On("GetWhitelistedIPsIn", models.Whitelist2.Key).Return(map[string]models.WhitelistEntry{"203.0.113.9": {Reason: "feed"}}, nil)
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/whitelist2", nil)
+		req.RemoteAddr = "127.0.0.1:1234"
+		r.ServeHTTP(w, req)
+		require.Equal(t, http.StatusOK, w.Code, tc.user)
+		body := w.Body.String()
+		assert.Contains(t, body, "IP Whitelist 2", tc.user)
+		assert.Contains(t, body, "203.0.113.9", tc.user)
+		assert.Contains(t, body, `data-list="whitelist2"`, tc.user)
+	}
 }
 
 // Each list's permissions must not open the other list's routes.

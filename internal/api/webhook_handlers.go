@@ -277,7 +277,9 @@ func (h *APIHandler) handleWebhookWhitelistIn(c *gin.Context, list models.Whitel
 		}
 	}
 
-	if h.hub != nil {
+	// The hub has no per-client permission filter, so only the whitelist is
+	// broadcast; whitelist 2 entries must stay hidden from view_ips sessions.
+	if h.hub != nil && list.Name == models.Whitelist.Name {
 		shown := entry
 		shown.AddedBy = h.accountLabels.Snapshot(c.Request.Context()).Label(shown.AddedBy)
 		h.hub.BroadcastEvent(list.Name, map[string]interface{}{

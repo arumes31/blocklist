@@ -351,7 +351,7 @@ func (h *APIHandler) PermissionMiddleware(requiredPerms ...string) gin.HandlerFu
 			// To match previous logic, admin bypasses everything except whitelist_ips restriction
 			bypass := true
 			for _, rp := range requiredPerms {
-				if rp == models.Whitelist.AddOnlyPerm || rp == models.Whitelist2.AddOnlyPerm {
+				if rp == models.Whitelist.AddOnlyPerm {
 					bypass = false
 					break
 				}

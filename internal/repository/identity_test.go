@@ -48,7 +48,15 @@ func TestIdentityRepository(t *testing.T) {
 	require.NoError(t, err)
 	editor, err := repo.GetRole(ctx, "editor")
 	require.NoError(t, err)
+	wl2 := models.Whitelist2
 	for _, permission := range models.PermissionCatalog {
+		// Whitelist 2 is opt-in: no built-in role grants its permissions.
+		if permission.Key == wl2.ViewPerm || permission.Key == wl2.AddOnlyPerm || permission.Key == wl2.ManagePerm {
+			for _, role := range []*models.AccessRole{viewer, moderator, editor} {
+				require.False(t, models.HasPermission(role.Permissions, permission.Key), permission.Key)
+			}
+			continue
+		}
 		require.Equal(t, permission.Group == "Read", models.HasPermission(viewer.Permissions, permission.Key), permission.Key)
 		allowed := permission.Group == "Read" || permission.Key == "whitelist_ips" || permission.Key == "exclude_ips" || permission.Key == "unblock_ips"
 		require.Equal(t, allowed, models.HasPermission(moderator.Permissions, permission.Key), permission.Key)
