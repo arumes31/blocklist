@@ -267,28 +267,6 @@ func (h *APIHandler) BasicAuthLimiter() gin.HandlerFunc {
 	}
 }
 
-func (h *APIHandler) RBACMiddleware(requiredRole string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		role, exists := c.Get("role")
-		if !exists {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Role not found"})
-			c.Abort()
-			return
-		}
-
-		roleStr := role.(string)
-
-		// admin > operator > viewer
-		weights := map[string]int{"viewer": 1, "operator": 2, "admin": 3}
-		if weights[roleStr] < weights[requiredRole] {
-			c.JSON(http.StatusForbidden, gin.H{"error": "Insufficient permissions"})
-			c.Abort()
-			return
-		}
-		c.Next()
-	}
-}
-
 func (h *APIHandler) SessionCheckMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		session := sessions.Default(c)
@@ -416,10 +394,6 @@ func (h *APIHandler) MetricsAuthMiddleware() gin.HandlerFunc {
 		}
 		c.Next()
 	}
-}
-
-func (h *APIHandler) AdminOnlyMiddleware() gin.HandlerFunc {
-	return h.PermissionMiddleware("manage_admins")
 }
 
 func (h *APIHandler) ShowLogin(c *gin.Context) {
