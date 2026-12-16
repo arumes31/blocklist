@@ -308,24 +308,36 @@ func (r *RedisRepository) WhitelistIPIfAbsentIn(key, ip string, entry models.Whi
 	return r.client.HSetNX(r.ctx, key, ip, data).Result()
 }
 
-// WhitelistIPOrRefreshIn creates entry, or for an existing entry only moves its
-// expiry to entry.ExpiresAt (keeping reason and author). It reports whether the
-// entry was created.
+// refreshWhitelistScript creates the entry, or only moves an existing entry's
+// expiry later. One script, so a concurrent replace is never undone and a
+// stale refresh never shortens a newer expiry. Expiries are RFC3339 UTC, so
+// they compare as strings; an entry without expiry is left permanent.
+var refreshWhitelistScript = redis.NewScript(`
+local cur = redis.call('HGET', KEYS[1], ARGV[1])
+if not cur then
+  redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+  return 1
+end
+local ok, e = pcall(cjson.decode, cur)
+if not ok or type(e) ~= 'table' then return 0 end
+local exp = e['expires_at']
+if type(exp) == 'string' and exp ~= '' and exp < ARGV[3] then
+  e['expires_at'] = ARGV[3]
+  redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(e))
+end
+return 0
+`)
+
+// WhitelistIPOrRefreshIn creates entry, or for an existing entry only extends
+// its expiry to entry.ExpiresAt (keeping reason and author). It reports
+// whether the entry was created.
 func (r *RedisRepository) WhitelistIPOrRefreshIn(key, ip string, entry models.WhitelistEntry) (bool, error) {
-	created, err := r.WhitelistIPIfAbsentIn(key, ip, entry)
-	if err != nil || created {
-		return created, err
-	}
-	raw, err := r.client.HGet(r.ctx, key, ip).Result()
+	data, err := sonic.Marshal(entry)
 	if err != nil {
 		return false, err
 	}
-	var existing models.WhitelistEntry
-	if err := sonic.UnmarshalString(raw, &existing); err != nil {
-		return false, err
-	}
-	existing.ExpiresAt = entry.ExpiresAt
-	return false, r.WhitelistIPIn(key, ip, existing)
+	created, err := refreshWhitelistScript.Run(r.ctx, r.client, []string{key}, ip, string(data), entry.ExpiresAt).Int()
+	return created == 1, err
 }
 
 func (r *RedisRepository) RemoveFromWhitelist(ip string) error {

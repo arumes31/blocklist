@@ -413,3 +413,22 @@ func TestWhitelist2EntriesExpireAndRefresh(t *testing.T) {
 	assert.NoError(t, err)
 	assert.False(t, created)
 }
+
+// A stale refresh never shortens a newer expiry, and refresh keeps a manager's edit.
+func TestWhitelist2RefreshOnlyExtends(t *testing.T) {
+	svc, mr := setupServiceTest(t)
+	defer mr.Close()
+	repo := svc.redisRepo
+	key := models.Whitelist2.Key
+	later := time.Now().Add(3 * time.Hour).UTC().Format(time.RFC3339)
+	earlier := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+
+	assert.NoError(t, repo.WhitelistIPIn(key, "198.51.100.9", models.WhitelistEntry{Reason: "edited", AddedBy: "manager", ExpiresAt: later}))
+	created, err := repo.WhitelistIPOrRefreshIn(key, "198.51.100.9", models.WhitelistEntry{Reason: "stale", ExpiresAt: earlier})
+	assert.NoError(t, err)
+	assert.False(t, created)
+	entries, _ := repo.GetWhitelistedIPsIn(key)
+	assert.Equal(t, later, entries["198.51.100.9"].ExpiresAt)
+	assert.Equal(t, "edited", entries["198.51.100.9"].Reason)
+	assert.Equal(t, "manager", entries["198.51.100.9"].AddedBy)
+}
