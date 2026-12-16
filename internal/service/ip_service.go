@@ -1674,10 +1674,17 @@ func (s *IPService) WhitelistIPIfAbsentIn(ctx context.Context, list models.White
 	} else {
 		created, err = s.redisRepo.WhitelistIPIfAbsentIn(list.Key, ip, entry)
 	}
-	if err == nil && created && s.pgRepo != nil {
-		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, reason), list.AddAction)
+	if err != nil {
+		return false, err
 	}
-	return created || (err == nil && list.TTL > 0), err
+	if s.pgRepo != nil && (created || list.TTL > 0) {
+		auditReason := reason
+		if !created {
+			auditReason = strings.TrimSpace("refreshed " + reason)
+		}
+		logAuditFailure(s.pgRepo.LogAction(username, list.AddAction, ip, auditReason), list.AddAction)
+	}
+	return created || list.TTL > 0, nil
 }
 
 // listExpiry fixes the expiry of TTL lists to TTL from now, ignoring requested.
