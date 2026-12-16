@@ -217,7 +217,7 @@ func (h *APIHandler) BulkBlock(c *gin.Context) {
 
 	ttl := int(boundedTTL(req.TTL, time.Minute) / time.Second)
 
-	err := h.ipService.BulkBlock(c.Request.Context(), req.IPs, req.Reason, username.(string), c.ClientIP(), req.Persist, ttl)
+	applied, err := h.ipService.BulkBlock(c.Request.Context(), req.IPs, req.Reason, username.(string), c.ClientIP(), req.Persist, ttl)
 	if errors.Is(err, service.ErrInvalidBlockInput) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid reason"})
 		return
@@ -229,23 +229,19 @@ func (h *APIHandler) BulkBlock(c *gin.Context) {
 
 	if h.hub != nil {
 		sourceGeo := h.ipService.GetGeoIP(c.ClientIP())
-		// We need to fetch details for each blocked IP to broadcast
-		// This is slightly inefficient but necessary unless we refactor BulkBlock to return entries
-		for _, ip := range req.IPs {
-			details, err := h.ipService.GetIPDetails(c.Request.Context(), ip)
-			if err == nil {
-				if entry, ok := details["current"]; ok {
-					h.hub.BroadcastEvent("block", map[string]interface{}{
-						"ip":         ip,
-						"data":       entry,
-						"source_geo": sourceGeo,
-					})
-				}
-			}
+		labels := h.accountLabels.Snapshot(c.Request.Context())
+		for ip, entry := range applied {
+			entry.AddedBy = labels.Label(entry.AddedBy)
+			h.hub.BroadcastEvent("block", map[string]interface{}{
+				"ip":         ip,
+				"data":       entry,
+				"source_geo": sourceGeo,
+			})
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"status": "success", "count": len(req.IPs)})
+	// count is what was blocked; whitelisted, excluded, invalid and longer-blocked addresses are skipped.
+	c.JSON(http.StatusOK, gin.H{"status": "success", "count": len(applied), "skipped": len(req.IPs) - len(applied)})
 }
 
 func (h *APIHandler) BulkUnblock(c *gin.Context) {

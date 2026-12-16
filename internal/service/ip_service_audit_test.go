@@ -78,7 +78,10 @@ func TestIPService_BlockNeverShortensExistingBlock(t *testing.T) {
 	require.NoError(t, err, "extending a block stays allowed")
 
 	// Bulk replacement keeps the longer block too.
-	require.NoError(t, svc.BulkBlock(ctx, []string{"192.0.2.20", "192.0.2.22"}, "bulk", "operator", "", false, 60))
+	applied, err := svc.BulkBlock(ctx, []string{"192.0.2.20", "192.0.2.22"}, "bulk", "operator", "", false, 60)
+	require.NoError(t, err)
+	require.Len(t, applied, 1, "only the address without a longer block is reported as applied")
+	require.Contains(t, applied, "192.0.2.22")
 	require.Contains(t, mr.HGet("ips", "192.0.2.20"), "permanent")
 	require.NotEmpty(t, mr.HGet("ips", "192.0.2.22"))
 }
@@ -126,9 +129,11 @@ func TestIPService_RejectsZonesAndUnstorableReasons(t *testing.T) {
 	require.Error(t, err)
 	_, err = svc.BlockIP(ctx, "192.0.2.30", "nul\x00reason", "operator", "", false, time.Hour)
 	require.ErrorIs(t, err, ErrInvalidBlockInput)
-	require.ErrorIs(t, svc.BulkBlock(ctx, []string{"192.0.2.31"}, "nul\x00", "operator", "", false, 60), ErrInvalidBlockInput)
+	_, err = svc.BulkBlock(ctx, []string{"192.0.2.31"}, "nul\x00", "operator", "", false, 60)
+	require.ErrorIs(t, err, ErrInvalidBlockInput)
 
-	require.NoError(t, svc.BulkBlock(ctx, []string{"fe80::1%eth0\n198.51.100.1", "192.0.2.32"}, "bulk", "operator", "", false, 60))
+	_, err = svc.BulkBlock(ctx, []string{"fe80::1%eth0\n198.51.100.1", "192.0.2.32"}, "bulk", "operator", "", false, 60)
+	require.NoError(t, err)
 	keys, err := mr.HKeys("ips")
 	require.NoError(t, err)
 	require.Equal(t, []string{"192.0.2.32"}, keys)

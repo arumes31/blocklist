@@ -96,7 +96,8 @@ func TestAPIHandler_UnblockIP(t *testing.T) {
 func TestAPIHandler_BulkBlock(t *testing.T) {
 	h, _, _, _, ipService := setupTest()
 
-	ipService.On("BulkBlock", mock.Anything, []string{"1.1.1.1", "2.2.2.2"}, "botnet", "admin", "127.0.0.1", true, 0).Return(nil)
+	ipService.On("BulkBlock", mock.Anything, []string{"1.1.1.1", "2.2.2.2"}, "botnet", "admin", "127.0.0.1", true, 0).
+		Return(map[string]models.IPEntry{"1.1.1.1": {}}, nil)
 
 	w := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(w)
@@ -108,6 +109,8 @@ func TestAPIHandler_BulkBlock(t *testing.T) {
 	h.BulkBlock(c)
 
 	assert.Equal(t, http.StatusOK, w.Code)
+	// Only applied blocks are counted; the skipped address is reported apart.
+	assert.JSONEq(t, `{"status":"success","count":1,"skipped":1}`, w.Body.String())
 	ipService.AssertExpectations(t)
 }
 

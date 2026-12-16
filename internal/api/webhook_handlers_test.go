@@ -41,7 +41,6 @@ func TestAPIHandler_Webhook(t *testing.T) {
 	c2.Request.RemoteAddr = "127.0.0.1:1234"
 	c2.Set("username", "admin")
 
-	pgRepo.On("LogAction", mock.Anything, "UNBLOCK", "5.6.7.8", "webhook unban").Return(nil)
 	ipService.On("UnblockIP", mock.Anything, "5.6.7.8", "admin").Return(nil)
 
 	h.Webhook(c2)

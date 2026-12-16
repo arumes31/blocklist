@@ -41,9 +41,13 @@ func (m *MockIPService) UnblockIP(ctx context.Context, ip string, username strin
 	return args.Error(0)
 }
 
-func (m *MockIPService) BulkBlock(ctx context.Context, ips []string, reason string, addedBy string, actorIP string, persist bool, ttl int) error {
+func (m *MockIPService) BulkBlock(ctx context.Context, ips []string, reason string, addedBy string, actorIP string, persist bool, ttl int) (map[string]models.IPEntry, error) {
 	args := m.Called(ctx, ips, reason, addedBy, actorIP, persist, ttl)
-	return args.Error(0)
+	if len(args) > 1 {
+		applied, _ := args.Get(0).(map[string]models.IPEntry)
+		return applied, args.Error(1)
+	}
+	return nil, args.Error(0)
 }
 
 func (m *MockIPService) BulkUnblock(ctx context.Context, ips []string, actor string) error {
@@ -335,9 +339,9 @@ func (m *MockPostgresRepo) EnrollAdminToken(username, token string, expectedVers
 	return args.Error(0)
 }
 
-func (m *MockPostgresRepo) CreateOutboundWebhook(wh models.OutboundWebhook) error {
+func (m *MockPostgresRepo) CreateOutboundWebhook(wh models.OutboundWebhook) (int, error) {
 	args := m.Called(wh)
-	return args.Error(0)
+	return 7, args.Error(0)
 }
 
 func (m *MockPostgresRepo) DeleteOutboundWebhook(id int) error {

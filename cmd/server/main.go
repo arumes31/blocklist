@@ -375,11 +375,6 @@ func initBackgroundWorkers(a *app.App, cfg *config.Config) (*asynq.Server, *asyn
 			zlog.Error().Err(err).Msg("Failed to schedule GeoLite2-ASN update")
 		}
 
-		// Schedule External Source refresh every 6 hours
-		if _, err := asynqScheduler.Register("@every 6h", tasks.NewRefreshExternalSourcesTask()); err != nil {
-			zlog.Error().Err(err).Msg("Failed to schedule external source refresh")
-		}
-
 		go func() {
 			if err := asynqScheduler.Run(); err != nil {
 				zlog.Fatal().Err(err).Msg("Failed to run asynq scheduler")

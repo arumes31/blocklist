@@ -153,6 +153,7 @@ func TestWSSessionCurrentEnforcesIdleTimeout(t *testing.T) {
 func TestAPIHandler_AddOutboundWebhookReturnsRow(t *testing.T) {
 	h, _, pgRepo, _, _ := setupTest()
 	pgRepo.On("CreateOutboundWebhook", mock.Anything).Return(nil)
+	pgRepo.On("LogAction", "editor", "CREATE_WEBHOOK", "https://1.1.1.1/hook-row", "block").Return(nil).Once()
 
 	w := httptest.NewRecorder()
 	c, _ := setupHTMLTest(w)
@@ -165,4 +166,7 @@ func TestAPIHandler_AddOutboundWebhookReturnsRow(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "https://1.1.1.1/hook-row")
+	// The row carries the stored id, so its delete button removes this webhook.
+	assert.Contains(t, w.Body.String(), "/api/v1/settings/webhooks/7\"")
+	pgRepo.AssertExpectations(t)
 }
