@@ -153,7 +153,7 @@ func TestWSSessionCurrentEnforcesIdleTimeout(t *testing.T) {
 func TestAPIHandler_AddOutboundWebhookReturnsRow(t *testing.T) {
 	h, _, pgRepo, _, _ := setupTest()
 	pgRepo.On("CreateOutboundWebhook", mock.Anything).Return(nil)
-	pgRepo.On("LogAction", "editor", "CREATE_WEBHOOK", "https://1.1.1.1/hook-row", "block").Return(nil).Once()
+	pgRepo.On("LogAction", "editor", "CREATE_WEBHOOK", "7", "block").Return(nil).Once()
 
 	w := httptest.NewRecorder()
 	c, _ := setupHTMLTest(w)

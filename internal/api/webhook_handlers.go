@@ -335,7 +335,8 @@ func (h *APIHandler) AddOutboundWebhook(c *gin.Context) {
 		return
 	}
 	wh.ID = id
-	_ = h.pgRepo.LogAction(c.GetString("username"), "CREATE_WEBHOOK", wh.URL, wh.Events)
+	// The id, not the URL: a URL may carry a secret, and audit readers need not see webhooks.
+	_ = h.pgRepo.LogAction(c.GetString("username"), "CREATE_WEBHOOK", strconv.Itoa(id), wh.Events)
 
 	// Return table row for HTMX
 	h.renderHTML(c, http.StatusOK, "settings.html", gin.H{"webhooks": []models.OutboundWebhook{wh}, "show_webhooks": true})
