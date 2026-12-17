@@ -391,18 +391,31 @@ func (p *PostgresRepository) DeleteOutboundWebhook(id int) error {
 	return nil
 }
 
+// PersistentBlockWriteTimeout bounds each write to persistent_blocks. The
+// service holds a Redis lock with a longer lease around these writes; a write
+// that could outlive the lease would land after another holder's changes.
+const PersistentBlockWriteTimeout = 10 * time.Second
+
+func persistentBlockWriteCtx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), PersistentBlockWriteTimeout)
+}
+
 func (p *PostgresRepository) CreatePersistentBlock(ip string, entry models.IPEntry) error {
 	geoJSON, err := sonic.Marshal(entry.Geolocation)
 	if err != nil {
 		return err
 	}
-	_, err = p.db.Exec("INSERT INTO persistent_blocks (ip, timestamp, reason, added_by, geo_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (ip) DO UPDATE SET timestamp = $2, reason = $3, added_by = $4, geo_json = $5",
+	ctx, cancel := persistentBlockWriteCtx()
+	defer cancel()
+	_, err = p.db.ExecContext(ctx, "INSERT INTO persistent_blocks (ip, timestamp, reason, added_by, geo_json) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (ip) DO UPDATE SET timestamp = $2, reason = $3, added_by = $4, geo_json = $5",
 		ip, entry.Timestamp, entry.Reason, entry.AddedBy, geoJSON)
 	return err
 }
 
 func (p *PostgresRepository) DeletePersistentBlock(ip string) error {
-	_, err := p.db.Exec("DELETE FROM persistent_blocks WHERE ip = $1", ip)
+	ctx, cancel := persistentBlockWriteCtx()
+	defer cancel()
+	_, err := p.db.ExecContext(ctx, "DELETE FROM persistent_blocks WHERE ip = $1", ip)
 	return err
 }
 
@@ -584,7 +597,9 @@ func (p *PostgresRepository) BulkCreatePersistentBlocks(ips []string, entries []
 			geo_json = EXCLUDED.geo_json
 	`
 
-	_, err := p.db.Exec(query, ips, timestamps, reasons, addedBySlices, geoJSONs)
+	ctx, cancel := persistentBlockWriteCtx()
+	defer cancel()
+	_, err := p.db.ExecContext(ctx, query, ips, timestamps, reasons, addedBySlices, geoJSONs)
 	return err
 }
 
@@ -597,7 +612,9 @@ func (p *PostgresRepository) BulkDeletePersistentBlocks(ips []string) error {
 		return err
 	}
 	query = p.db.Rebind(query)
-	_, err = p.db.Exec(query, args...)
+	ctx, cancel := persistentBlockWriteCtx()
+	defer cancel()
+	_, err = p.db.ExecContext(ctx, query, args...)
 	return err
 }
 

@@ -304,7 +304,8 @@ func (s *IPService) lockStores(ctx context.Context, twoStores bool) (unlock func
 	if !twoStores || s.pgRepo == nil {
 		return func() {}
 	}
-	const key, ttl = "lock_block_stores", 15 * time.Second
+	// The lease outlasts the bounded PostgreSQL write, so a holder cannot still be writing when it expires.
+	const key, ttl = "lock_block_stores", repository.PersistentBlockWriteTimeout + 5*time.Second
 	deadline := time.Now().Add(ttl)
 	for {
 		token, ok, err := s.redisRepo.AcquireLock(key, ttl)
