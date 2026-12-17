@@ -284,17 +284,47 @@ func (s *IPService) IsBlocked(ipStr string) bool {
 	return true // The record keeps changing under us; fail closed.
 }
 
+// swapReader replaces one GeoIP reader and closes the old one, after waiting
+// for running lookups to finish.
+func (s *IPService) swapReader(field **geoip2.Reader, next *geoip2.Reader) {
+	s.geoMu.Lock()
+	old := *field
+	*field = next
+	s.geoMu.Unlock()
+	if old != nil {
+		_ = old.Close()
+	}
+}
+
+// lockStores serializes the Redis-then-PostgreSQL part of persistent blocks
+// and of unblocks across replicas: interleaved, an unblock could delete the
+// PostgreSQL row before the block inserts it, leaving a row Redis does not enforce.
+// shortcut: one global lock held for a few ms; use per-address locks if block calls ever queue on it.
+func (s *IPService) lockStores(ctx context.Context, twoStores bool) (unlock func()) {
+	if !twoStores || s.pgRepo == nil {
+		return func() {}
+	}
+	const key, ttl = "lock_block_stores", 15 * time.Second
+	deadline := time.Now().Add(ttl)
+	for {
+		token, ok, err := s.redisRepo.AcquireLock(key, ttl)
+		if ok {
+			return func() { _ = s.redisRepo.ReleaseLock(key, token) }
+		}
+		if err != nil || ctx.Err() != nil || time.Now().After(deadline) {
+			// A block that is not applied is worse than the rare disagreement.
+			zlog.Warn().Err(err).Msg("IPService: block store lock not acquired, continuing without it")
+			return func() {}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
 func (s *IPService) ReloadReaders() {
 	cityPath := findGeoIPPath("GeoLite2-City.mmdb")
 	if cityPath != "" {
 		if reader, err := geoip2.Open(cityPath); err == nil {
-			s.geoMu.Lock()
-			old := s.geoipReader
-			s.geoipReader = reader
-			s.geoMu.Unlock()
-			if old != nil {
-				_ = old.Close()
-			}
+			s.swapReader(&s.geoipReader, reader)
 			zlog.Info().Msg("IPService: Reloaded GeoLite2-City")
 		}
 	}
@@ -302,13 +332,7 @@ func (s *IPService) ReloadReaders() {
 	asnPath := findGeoIPPath("GeoLite2-ASN.mmdb")
 	if asnPath != "" {
 		if aReader, err := geoip2.Open(asnPath); err == nil {
-			s.geoMu.Lock()
-			old := s.asnReader
-			s.asnReader = aReader
-			s.geoMu.Unlock()
-			if old != nil {
-				_ = old.Close()
-			}
+			s.swapReader(&s.asnReader, aReader)
 			zlog.Info().Msg("IPService: Reloaded GeoLite2-ASN")
 		}
 	}
@@ -1260,6 +1284,8 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 	}
 
 	// Enforce first, so the audit log never records a block Redis refused.
+	unlock := s.lockStores(ctx, persist)
+	defer unlock() // for the early returns; a second release is a no-op
 	written, err := s.redisRepo.ExecBulkBlockAtomic(validIPs, validEntries, now)
 	if err != nil {
 		return nil, err
@@ -1285,6 +1311,7 @@ func (s *IPService) BulkBlock(ctx context.Context, ips []string, reason string, 
 			}
 		}
 	}
+	unlock()
 	s.bulkLogAction(addedBy, action, validIPs, reason)
 
 	applied := make(map[string]models.IPEntry, len(validIPs))
@@ -1343,6 +1370,8 @@ func (s *IPService) BulkUnblock(ctx context.Context, ips []string, actor string)
 		return ErrInvalidBlockInput
 	}
 
+	unlock := s.lockStores(ctx, true)
+	defer unlock() // for the early return; a second release is a no-op
 	err := s.redisRepo.ExecBulkUnblockAtomic(keys)
 	if err != nil {
 		return err
@@ -1353,6 +1382,7 @@ func (s *IPService) BulkUnblock(ctx context.Context, ips []string, actor string)
 			zlog.Error().Err(err).Int("count", len(keys)).Msg("BulkUnblock: failed to delete persistent blocks")
 		}
 	}
+	unlock()
 	s.bulkLogAction(actor, "UNBLOCK", keys, "bulk action")
 	notifyCtx := context.WithoutCancel(ctx) // delivery outlives the request
 	go func() {
@@ -1675,6 +1705,8 @@ func (s *IPService) BlockIP(ctx context.Context, ip string, reason string, usern
 		return nil, ErrBlockShortens
 	}
 
+	unlock := s.lockStores(ctx, persist)
+	defer unlock() // for the early return; a second release is a no-op
 	// Enforce first, so the audit log never records a block Redis refused.
 	if err := s.redisRepo.ExecBlockAtomic(ip, entry, now); err != nil {
 		return nil, err
@@ -1688,6 +1720,7 @@ func (s *IPService) BlockIP(ctx context.Context, ip string, reason string, usern
 			}
 		}
 	}
+	unlock()
 	s.logAction(username, action, ip, reason)
 	go s.notifyEvent(context.WithoutCancel(ctx), "block", ip, &entry, username) // delivery outlives the request
 	return &entry, nil
@@ -1711,6 +1744,8 @@ func (s *IPService) UnblockIP(ctx context.Context, ip string, username string) e
 	if len(keys) == 0 {
 		return ErrInvalidBlockInput
 	}
+	unlock := s.lockStores(ctx, true)
+	defer unlock() // for the early return; a second release is a no-op
 	// Atomic unblock from Redis (canonical key and, for older records, the
 	// spelling as given).
 	for _, key := range keys {
@@ -1726,6 +1761,7 @@ func (s *IPService) UnblockIP(ctx context.Context, ip string, username string) e
 			}
 		}
 	}
+	unlock()
 	s.logAction(username, "UNBLOCK", keys[0], "")
 	go s.notifyEvent(context.WithoutCancel(ctx), "unblock", keys[0], nil, username) // delivery outlives the request
 	return nil
