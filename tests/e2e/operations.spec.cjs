@@ -347,7 +347,9 @@ test('external-source add and remove are real, while Refresh never contacts an o
     const name = unique('source-ui');
     // Creation validates this public IP literal but does not fetch it. The isolated
     // harness disables workers; manual refresh is intercepted before reaching Go.
-    const url = `https://1.1.1.1/${name}.txt`;
+    const host = '1.1.1.1';
+    const privateMarker = unique('feed-fixture');
+    const url = `https://${host}/${name}.txt?key=${privateMarker}`;
     let sourceID;
     try {
         await page.goto('/excluded');
@@ -361,9 +363,14 @@ test('external-source add and remove are real, while Refresh never contacts an o
         expect(added.ok()).toBeTruthy();
         expect(added.request().postDataJSON()).toEqual({ name, url, source_type: 'json_cidr' });
         const row = page.locator('tbody tr').filter({ has: page.getByText(name, { exact: true }) });
-        await expect(row).toContainText(url);
+        await expect(row).toBeVisible();
         const remove = row.getByRole('button', { name: 'Remove', exact: true });
         sourceID = (await remove.getAttribute('data-arg0')).match(/^(\d+)$/)[1];
+        const hostCell = row.getByRole('cell', { name: host, exact: true });
+        await expect(hostCell).toHaveAttribute('title', host);
+        const rowHTML = await row.evaluate(element => element.outerHTML);
+        expect(rowHTML).not.toContain(`${name}.txt`);
+        expect(rowHTML).not.toContain(privateMarker);
         let refreshes = 0;
         await page.route('**/api/v1/excluded/sources/refresh', async route => {
             expect(route.request().method()).toBe('POST');
