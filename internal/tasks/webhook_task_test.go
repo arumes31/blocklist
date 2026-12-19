@@ -8,8 +8,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/hibiken/asynq"
@@ -253,4 +256,51 @@ func TestWebhookTaskHandler_ProcessTask_OutboundDisabled(t *testing.T) {
 	require.NoError(t, handler.ProcessTask(context.Background(), task))
 	assert.Zero(t, hits)
 	repo.AssertNotCalled(t, "GetWebhookByID", mock.Anything)
+}
+
+type fixtureWebhookTransport func(*http.Request) (*http.Response, error)
+
+func (f fixtureWebhookTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestWebhookTaskHandler_DoesNotStoreDestinationSecrets(t *testing.T) {
+	const sentinel = "fixture-only-query-secret"
+	const destination = "https://93.184.216.34/webhook?key=" + sentinel
+	for _, tc := range []struct {
+		name      string
+		transport fixtureWebhookTransport
+		wantError string
+	}{
+		{
+			name: "transport error",
+			transport: func(r *http.Request) (*http.Response, error) {
+				return nil, errors.New("fixture transport refused " + r.URL.String())
+			},
+			wantError: "request failed for webhook 123",
+		},
+		{
+			name: "receiver error body",
+			transport: func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 500, Body: io.NopCloser(strings.NewReader(r.URL.String()))}, nil
+			},
+			wantError: "webhook returned status 500",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := new(mockWebhookRepository)
+			repo.On("GetWebhookByID", 123).Return(&models.OutboundWebhook{
+				ID: 123, URL: destination, Active: true,
+			}, nil)
+			repo.On("LogWebhookDelivery", mock.MatchedBy(func(entry models.WebhookLog) bool {
+				return entry.WebhookID == 123 && entry.ResponseBody == "" && !strings.Contains(entry.Error, sentinel)
+			})).Return(nil).Once()
+			handler := NewWebhookTaskHandlerWithClient(repo, &http.Client{Transport: tc.transport})
+			task, err := NewWebhookDeliveryTask(123, "ip.blocked", []byte(`{}`))
+			require.NoError(t, err)
+			err = handler.ProcessTask(context.Background(), task)
+			require.EqualError(t, err, tc.wantError)
+			repo.AssertExpectations(t)
+		})
+	}
 }

@@ -126,12 +126,12 @@ func (h *WebhookTaskHandler) ProcessTask(ctx context.Context, t *asynq.Task) err
 	}
 
 	if err := security.IsSafeURL(webhook.URL); err != nil {
-		return fmt.Errorf("unsafe webhook URL: %v: %w", err, asynq.SkipRetry)
+		return fmt.Errorf("unsafe webhook URL for webhook %d: %w", webhook.ID, asynq.SkipRetry)
 	}
 
 	req, err := http.NewRequest("POST", webhook.URL, bytes.NewBuffer(p.Data))
 	if err != nil {
-		return fmt.Errorf("failed to create request: %v", err)
+		return fmt.Errorf("failed to create request for webhook %d", webhook.ID)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -169,15 +169,16 @@ func (h *WebhookTaskHandler) ProcessTask(ctx context.Context, t *asynq.Task) err
 	}
 
 	if err != nil {
-		logEntry.Error = err.Error()
+		// net/http errors can contain the complete destination URL, even the query.
+		logEntry.Error = "request failed"
 		_ = h.repo.LogWebhookDelivery(logEntry)
-		return fmt.Errorf("request failed: %v", err)
+		return fmt.Errorf("request failed for webhook %d", webhook.ID)
 	}
 
 	logEntry.StatusCode = resp.StatusCode
-	// Limit to 1MB to prevent unconstrained resource consumption (CWE-400)
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-	logEntry.ResponseBody = string(body)
+	// A receiver can echo URL credentials or other sensitive values. Drain
+	// at most 1 MiB for connection reuse without retaining the response body.
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024*1024))
 	_ = resp.Body.Close()
 
 	_ = h.repo.LogWebhookDelivery(logEntry)

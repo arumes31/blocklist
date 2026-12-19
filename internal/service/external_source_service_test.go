@@ -5,10 +5,12 @@ import (
 	"blocklist/internal/models"
 	"blocklist/internal/repository"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -209,4 +211,20 @@ func TestExternalSourceService_RefreshSource(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestExternalSourceService_RefreshErrorDoesNotExposeURL(t *testing.T) {
+	const sentinel = "fixture-only-feed-key"
+	s := NewExternalSourceService(nil, nil)
+	s.client = &http.Client{Transport: &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("fixture transport error")
+		},
+	}}
+	err := s.RefreshSource(context.Background(), models.ExternalSource{
+		ID: 42, URL: "https://93.184.216.34/private/list.txt?key=" + sentinel,
+	})
+	if err == nil || err.Error() != "request failed for source 42" || strings.Contains(err.Error(), sentinel) {
+		t.Fatalf("want safe source-ID-only failure, got %v", err)
+	}
 }

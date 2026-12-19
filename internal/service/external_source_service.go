@@ -142,16 +142,18 @@ func (s *ExternalSourceService) fetchAndParse(ctx context.Context, src models.Ex
 	// predate input validation, and a source that was safe when added can be
 	// repointed at internal address space later.
 	if err := security.IsSafeURL(src.URL); err != nil {
-		return nil, fmt.Errorf("unsafe external source URL: %w", err)
+		return nil, fmt.Errorf("unsafe external source URL for source %d", src.ID)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot build request for source %d", src.ID)
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, err
+		// http.Client errors can embed the entire feed URL. This error
+		// is exposed as LastError and logged, so keep only the source ID.
+		return nil, fmt.Errorf("request failed for source %d", src.ID)
 	}
 	defer func() {
 		_ = resp.Body.Close()
@@ -163,7 +165,7 @@ func (s *ExternalSourceService) fetchAndParse(ctx context.Context, src models.Ex
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxExternalSourceBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot read feed response for source %d", src.ID)
 	}
 	if len(body) > maxExternalSourceBytes {
 		return nil, fmt.Errorf("external source exceeds %d-byte limit", maxExternalSourceBytes)
@@ -179,7 +181,7 @@ func (s *ExternalSourceService) fetchAndParse(ctx context.Context, src models.Ex
 		entries, err = s.parsePlaintext(body)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid feed response for source %d", src.ID)
 	}
 	return onlyIPsAndPrefixes(entries), nil
 }

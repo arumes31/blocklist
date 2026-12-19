@@ -323,7 +323,7 @@ func (h *APIHandler) AddOutboundWebhook(c *gin.Context) {
 	}
 
 	if err := security.IsSafeURL(wh.URL); err != nil {
-		zlog.Warn().Err(err).Str("url", wh.URL).Msg("Attempted to add unsafe webhook URL")
+		zlog.Warn().Str("actor", c.GetString("username")).Msg("Attempted to add unsafe webhook URL")
 		c.String(http.StatusBadRequest, "Invalid or unsafe webhook URL")
 		return
 	}

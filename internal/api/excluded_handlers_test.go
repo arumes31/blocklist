@@ -59,10 +59,14 @@ func TestAPIHandler_AddExternalSource_RejectsOversizedFields(t *testing.T) {
 func TestAPIHandler_AddExternalSource_AcceptsPublicURL(t *testing.T) {
 	h, _, pgRepo, _, _ := setupTest()
 
-	pgRepo.On("CreateExternalSource", mock.Anything).Return(nil)
-	pgRepo.On("LogAction", "admin", "ADD_EXTERNAL_SOURCE", "good", "https://example.com/list.txt").Return(nil)
+	const feed = "https://93.184.216.34/private-fixture/list.txt?key=fixture-only"
+	pgRepo.On("CreateExternalSource", mock.MatchedBy(func(src models.ExternalSource) bool {
+		return src.URL == feed
+	})).Return(nil)
+	pgRepo.On("LogAction", "admin", "ADD_EXTERNAL_SOURCE", "good", "").Return(nil)
 
-	w := addExternalSource(h, `{"name":"good","url":"https://example.com/list.txt","source_type":"plaintext"}`)
+	w := addExternalSource(h, `{"name":"good","url":"`+feed+`","source_type":"plaintext"}`)
+	assert.NotContains(t, w.Body.String(), "fixture-only")
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	pgRepo.AssertExpectations(t)
@@ -75,7 +79,10 @@ func TestAPIHandler_Excluded(t *testing.T) {
 		"10.0.0.0/8":      {Value: "10.0.0.0/8", Type: "cidr", Reason: "internal"},
 		"api.example.com": {Value: "api.example.com", Type: "fqdn", Reason: "trusted"},
 	}, nil)
-	pgRepo.On("GetAllExternalSources").Return([]models.ExternalSource{}, nil)
+	pgRepo.On("GetAllExternalSources").Return([]models.ExternalSource{{
+		Name: "fixture feed", URL: "https://fixture-feed.example/path-secret?key=query-secret",
+		LastError: "previous request leaked a historical-error-secret", FailureCount: 1,
+	}}, nil)
 
 	w := httptest.NewRecorder()
 	c, _ := setupHTMLTest(w)
@@ -88,6 +95,10 @@ func TestAPIHandler_Excluded(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Contains(t, w.Body.String(), "10.0.0.0/8")
 	assert.Contains(t, w.Body.String(), "api.example.com")
+	assert.Contains(t, w.Body.String(), "fixture-feed.example")
+	assert.NotContains(t, w.Body.String(), "path-secret")
+	assert.NotContains(t, w.Body.String(), "query-secret")
+	assert.NotContains(t, w.Body.String(), "historical-error-secret")
 }
 
 func TestAPIHandler_AddExcluded(t *testing.T) {
