@@ -83,6 +83,8 @@ jobs:
         sbom: ${{ steps.image.outputs.publish == 'true' }}
         tags: ${{ steps.image.outputs.name }}:candidate-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
         labels: org.opencontainers.image.revision=${{ github.sha }}
+        # Refresh runtime APK packages without discarding dependency and compiler caches.
+        no-cache-filters: runtime
         cache-from: type=gha
         cache-to: type=gha,mode=max
     - name: Scan exact candidate
