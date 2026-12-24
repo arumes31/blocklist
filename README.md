@@ -6,7 +6,7 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/arumes31/blocklist/actions/workflows/go-ci.yml"><img src="https://github.com/arumes31/blocklist/actions/workflows/go-ci.yml/badge.svg?branch=main" alt="Go CI status" /></a>
+  <a href="https://github.com/arumes31/blocklist/actions/workflows/docker-ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/check-runs/arumes31/blocklist/main?nameFilter=Required%20quality%20gates%20%2F%20build&label=main%20build" alt="Go build and tests on main" /></a>
   <a href="https://github.com/arumes31/blocklist/actions/workflows/codeql.yml"><img src="https://github.com/arumes31/blocklist/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL status" /></a>
   <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27" /></a>
   <a href="docker-compose.go.yml"><img src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL 16" /></a>
