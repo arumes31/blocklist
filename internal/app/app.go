@@ -11,10 +11,6 @@ import (
 )
 
 // Interfaces for App dependencies to allow mocking in tests
-type WebhookServiceI interface {
-	Close()
-}
-
 type GeoUpdaterI interface {
 	Start()
 	Close()
