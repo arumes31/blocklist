@@ -124,8 +124,9 @@ with persistent bind mounts.
    PostgreSQL and Redis are unencrypted on the private Compose network: set
    `POSTGRES_SSLMODE=require` (or stricter) for a remote database, and do not
    expose Redis beyond the host without a TLS tunnel; the app has no Redis TLS option.
-3. For GeoIP downloads, configure your MaxMind account/license and writable GeoIP
-   data directory. Country/city/ASN information depends on the available databases.
+3. For GeoIP downloads, set `GEOIPUPDATE_ACCOUNT_ID` and `GEOIPUPDATE_LICENSE_KEY` and
+   make `./geoip_data` writable for the container's non-root user. Country/city/ASN
+   information depends on the available databases.
 4. Start the configured stack:
 
    ```sh
@@ -200,10 +201,12 @@ go build -o blocklist-server ./cmd/server
 On Windows, build `blocklist-server.exe` and run `./blocklist-server.exe`.
 Background jobs run inside the server by default. To use the separate worker,
 set `RUN_WORKER_IN_PROCESS=false` on the server and run `go run ./cmd/worker` with
-the same storage and retention configuration. Do not disable the in-process
-worker without replacing it if you need scheduled cleanup and queued delivery.
-The standalone worker processes GeoIP jobs, but does not register the server's
-periodic GeoIP download schedule; plan that separately for a split-worker deployment.
+the same storage, retention, `ENABLE_OUTBOUND_WEBHOOKS` and `GEOIPUPDATE_*`
+configuration; a worker without the webhook switch discards queued deliveries.
+Do not disable the in-process worker without replacing it if you need scheduled
+cleanup and queued delivery. The standalone worker processes GeoIP jobs, but does
+not queue the server's initial and periodic GeoIP downloads; plan them separately
+for a split-worker deployment.
 
 ## Blocklist operations reference
 
@@ -216,6 +219,7 @@ See the [operations reference](docs/readme-operations.md) for [configuration](do
 - `cmd/server`: server entry point, embedded migrations, templates and static assets.
 - `cmd/worker`: standalone background worker.
 - `internal/api`: HTTP handlers, authentication/authorization, UI routes and WebSockets.
+- `internal/app`, `internal/security`: startup shared by server and worker; HTTPS/proxy detection and outbound URL checks.
 - `internal/config`, `internal/models`: configuration, permission catalog and data models.
 - `internal/repository`: Redis/PostgreSQL access and migration compatibility tests.
 - `internal/service`, `internal/tasks`: IP management, identity, DNS/GeoIP, maintenance and queued jobs.
