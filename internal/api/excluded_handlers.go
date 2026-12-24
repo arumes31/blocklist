@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -58,6 +59,25 @@ func (h *APIHandler) Excluded(c *gin.Context) {
 	if err != nil {
 		zlog.Error().Err(err).Msg("Failed to fetch external sources")
 	}
+	// The page is also available to readers who cannot manage feeds. Use a
+	// view model that cannot expose credentials or historical raw error text.
+	type visibleSource struct {
+		ID, FailureCount                      int
+		Name, Host, SourceType, LastRefreshTS string
+		Failed                                bool
+	}
+	sources := make([]visibleSource, 0, len(externalSources))
+	for _, src := range externalSources {
+		host := ""
+		if u, err := url.ParseRequestURI(src.URL); err == nil {
+			host = u.Hostname()
+		}
+		sources = append(sources, visibleSource{
+			ID: src.ID, FailureCount: src.FailureCount, Name: src.Name,
+			Host: host, SourceType: src.SourceType, LastRefreshTS: src.LastRefreshTS,
+			Failed: src.LastError != "",
+		})
+	}
 
 	permissions, _ := c.Get("permissions")
 	if permissions == nil {
@@ -106,7 +126,7 @@ func (h *APIHandler) Excluded(c *gin.Context) {
 	h.renderHTML(c, http.StatusOK, "excluded.html", gin.H{
 		"excluded_items":   displayItems,
 		"blocked_subnets":  blockedSubnets,
-		"external_sources": externalSources,
+		"external_sources": sources,
 		"username":         username,
 		"page":             "excluded",
 		"permissions":      permissions,
@@ -330,7 +350,7 @@ func (h *APIHandler) AddExternalSource(c *gin.Context) {
 	// them. This is a pre-flight check only: it cannot survive DNS rebinding, so
 	// the refresh path re-validates and dials through a guarded socket as well.
 	if err := security.IsSafeURL(req.URL); err != nil {
-		zlog.Warn().Err(err).Str("actor", username.(string)).Msg("Rejected unsafe external source URL")
+		zlog.Warn().Str("actor", username.(string)).Msg("Rejected unsafe external source URL")
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid or unsafe URL"})
 		return
 	}
@@ -347,7 +367,9 @@ func (h *APIHandler) AddExternalSource(c *gin.Context) {
 		return
 	}
 
-	_ = h.pgRepo.LogAction(username.(string), "ADD_EXTERNAL_SOURCE", req.Name, req.URL)
+	// Feed URLs may contain credentials in a path or query; audit readers
+	// should only see the operator-provided name.
+	_ = h.pgRepo.LogAction(username.(string), "ADD_EXTERNAL_SOURCE", req.Name, "")
 	c.JSON(http.StatusOK, gin.H{"status": "success"})
 }
 

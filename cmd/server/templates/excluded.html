@@ -154,7 +154,7 @@
                     <tr>
                         <th>Source Name</th>
                         <th>Type</th>
-                        <th>URL</th>
+                        <th>Host</th>
                         <th>Last Refresh</th>
                         <th>Status</th>
                         <th>Action</th>
@@ -165,13 +165,13 @@
                         <tr>
                             <td><strong>{{ $src.Name }}</strong></td>
                             <td><span class="type-badge" style="background: rgba(255,255,255,0.1);">{{ $src.SourceType }}</span></td>
-                            <td style="font-size: 0.8rem; color: var(--secondary-color); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ $src.URL }}">
-                                {{ $src.URL }}
+                            <td style="font-size: 0.8rem; color: var(--secondary-color); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="{{ $src.Host }}">
+                                {{ $src.Host }}
                             </td>
                             <td>{{ if $src.LastRefreshTS }}{{ $src.LastRefreshTS }}{{ else }}Never{{ end }}</td>
                             <td>
-                                {{ if $src.LastError }}
-                                    <span style="color: var(--vibrant-red); font-size: 0.8rem;" title="{{ $src.LastError }}">⚠️ Error ({{ $src.FailureCount }}/6)</span>
+                                {{ if $src.Failed }}
+                                    <span style="color: var(--vibrant-red); font-size: 0.8rem;">⚠️ Error ({{ $src.FailureCount }}/6)</span>
                                 {{ else if $src.LastRefreshTS }}
                                     <span style="color: var(--success-color); font-size: 0.8rem;">● Active</span>
                                 {{ else }}
