@@ -30,7 +30,7 @@ COPY --from=assets /app/.build/js/ ./cmd/server/static/js/
 RUN CGO_ENABLED=0 GOOS=linux go build -o blocklist-server ./cmd/server/main.go
 
 # Stage 3: Final Image (no Node.js or npm dependencies)
-FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
+FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 LABEL maintainer="arumes31 <https://github.com/arumes31>"
 LABEL org.opencontainers.image.source="https://github.com/arumes31"
 LABEL org.opencontainers.image.description="Hardened Blocklist API with GeoIP and RBAC"
