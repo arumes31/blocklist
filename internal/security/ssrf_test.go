@@ -35,6 +35,15 @@ func TestIsInternalIP(t *testing.T) {
 		{"240.0.0.1", true},        // Future use
 		{"2001:db8::1", true},      // Documentation
 		{"2002:7f00:1::", true},    // Deprecated 6to4
+		{"2606:4700:4700::1111", false},
+		{"64:ff9b::127.0.0.1", true},   // NAT64
+		{"64:ff9b:1::127.0.0.1", true}, // Local-use NAT64
+		{"::ffff:0:127.0.0.1", true},   // IPv4-translated
+		{"100::1", true},               // Discard-only
+		{"100:0:0:1::1", true},         // Dummy prefix
+		{"3fff::1", true},              // Documentation
+		{"5f00::1", true},              // Segment routing
+		{"4000::1", true},              // Reserved by IETF
 	}
 
 	for _, tt := range tests {

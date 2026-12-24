@@ -10,10 +10,15 @@ import (
 	"syscall"
 )
 
+// publicIPv6 is the only space IANA assigns public IPv6 addresses from. What
+// lies outside is local, reserved or translated to IPv4 (such as NAT64), so it
+// is refused without listing each block.
+var publicIPv6 = netip.MustParsePrefix("2000::/3")
+
 // nonPublicRanges covers special-purpose blocks that Go's IP classifiers do
 // not consistently identify as private. Outbound user-controlled requests have
-// no valid reason to target documentation, benchmarking, transition, discard,
-// or future-use address space, and some of these ranges are routed internally.
+// no valid reason to target documentation, benchmarking, transition, or
+// future-use address space, and some of these ranges are routed internally.
 var nonPublicRanges = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),       // RFC 1122 "this network"
 	netip.MustParsePrefix("100.64.0.0/10"),   // RFC 6598 shared address space
@@ -24,14 +29,10 @@ var nonPublicRanges = []netip.Prefix{
 	netip.MustParsePrefix("198.51.100.0/24"), // documentation
 	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
 	netip.MustParsePrefix("240.0.0.0/4"),     // reserved and limited broadcast
-	netip.MustParsePrefix("64:ff9b::/96"),    // well-known NAT64
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use NAT64
-	netip.MustParsePrefix("100::/64"),        // discard-only
 	netip.MustParsePrefix("2001::/23"),       // IETF protocol assignments
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 	netip.MustParsePrefix("2002::/16"),       // deprecated 6to4
-	netip.MustParsePrefix("::/96"),           // deprecated IPv4-compatible IPv6
-	netip.MustParsePrefix("fec0::/10"),       // deprecated site-local
+	netip.MustParsePrefix("3fff::/20"),       // documentation
 }
 
 // IsInternalIP reports whether the IP belongs to private, loopback,
@@ -57,6 +58,9 @@ func IsInternalIP(ip net.IP) bool {
 	}
 	// Unmap so IPv4-mapped IPv6 forms (::ffff:100.64.0.1) match the IPv4 blocks.
 	addr = addr.Unmap()
+	if addr.Is6() && !publicIPv6.Contains(addr) {
+		return true
+	}
 	for _, r := range nonPublicRanges {
 		if r.Contains(addr) {
 			return true
