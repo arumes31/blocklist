@@ -46,3 +46,17 @@ func IsHTTPS(r *http.Request, trusted []netip.Prefix) bool {
 	}
 	return false
 }
+
+// ClientKey returns the name under which a client address is rate limited and
+// locked. An IPv6 host usually controls a whole /64 network, so that network
+// counts as one client; an IPv4 address stands for itself.
+func ClientKey(ip string) string {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return ip
+	}
+	if addr = addr.Unmap(); addr.Is4() {
+		return addr.String()
+	}
+	return netip.PrefixFrom(addr, 64).Masked().String()
+}

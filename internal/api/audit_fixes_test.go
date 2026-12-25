@@ -68,6 +68,7 @@ func TestBasicAuthOptInIsRateLimitedBeforeBcrypt(t *testing.T) {
 	pg.On("GetAdmin", "member").Return(&models.AdminAccount{
 		Username: "member", AuthSource: "local", PasswordHash: string(hash), Permissions: "view_ips",
 	}, nil)
+	pg.On("LogAction", "member", "LOGIN_FAILURE", "REDACTED", mock.Anything).Return(nil).Once()
 	r := basicAuthRouter(h)
 
 	for _, tc := range []struct {

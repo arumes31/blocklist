@@ -4,6 +4,7 @@ import (
 	"blocklist/internal/models"
 	"crypto/sha256"
 	"encoding/hex"
+	"runtime"
 	"time"
 
 	"github.com/pquerna/otp"
@@ -32,6 +33,17 @@ func NewAuthService(pg PostgresRepo, r RedisRepo) *AuthService {
 		pg:    pg,
 		redis: r,
 	}
+}
+
+// passwordSlots allows one password check per CPU core at a time. A check takes
+// most of a second of CPU, so an unlimited burst would starve all other requests.
+var passwordSlots = make(chan struct{}, runtime.GOMAXPROCS(0))
+
+// PasswordMatches reports whether password belongs to the bcrypt hash.
+func PasswordMatches(hash, password string) bool {
+	passwordSlots <- struct{}{}
+	defer func() { <-passwordSlots }()
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
 func (s *AuthService) CheckAuth(username, password, token string) bool {
@@ -70,8 +82,7 @@ func (s *AuthService) CheckAuth(username, password, token string) bool {
 	}
 
 	// Verify Password
-	err = bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password))
-	if err != nil {
+	if !PasswordMatches(admin.PasswordHash, password) {
 		return false
 	}
 

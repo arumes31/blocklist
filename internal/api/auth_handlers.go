@@ -2,10 +2,13 @@ package api
 
 import (
 	"bytes"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/draw"
@@ -18,6 +21,7 @@ import (
 	"time"
 
 	"blocklist/internal/models"
+	"blocklist/internal/security"
 	"blocklist/internal/service"
 
 	"github.com/gin-contrib/sessions"
@@ -26,7 +30,6 @@ import (
 	"github.com/pquerna/otp/totp"
 	zlog "github.com/rs/zerolog/log"
 	"github.com/skip2/go-qrcode"
-	"golang.org/x/crypto/bcrypt"
 )
 
 func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
@@ -116,21 +119,43 @@ func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
 		// throttles attempts before the bcrypt compare runs.
 		username, password, ok := c.Request.BasicAuth()
 		if ok && h.basicAuthAllowed(c) {
-			admin, err := h.pgRepo.GetAdmin(username)
-			if err == nil && admin != nil && admin.Disabled {
+			if h.cfg.DisableGUIAdminLogin && username == h.cfg.GUIAdmin {
+				zlog.Warn().Str("ip", c.ClientIP()).Msg("Basic authentication refused: the recovery account's login is disabled")
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 				return
 			}
-			if err == nil && admin != nil && !admin.Disabled && admin.AuthSource != "entra" {
-				if bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password)) == nil {
-					c.Set("username", username)
-					c.Set("role", admin.Role)
-					c.Set("permissions", admin.Permissions)
-					c.Next()
-					return
-				}
+			if h.loginLocked(c, feedLogin) {
+				c.AbortWithStatusJSON(http.StatusTooManyRequests, gin.H{"error": loginLockedMessage})
+				return
 			}
-			zlog.Warn().Str("username", username).Str("ip", c.ClientIP()).Msg("Failed Basic authentication attempt")
+			admin, err := h.pgRepo.GetAdmin(username)
+			hash := "" // stays empty if this account may not sign in here
+			if err == nil && admin != nil && !admin.Disabled && admin.AuthSource != "entra" {
+				hash = admin.PasswordHash
+			}
+			// A firewall repeats its stored credential with every fetch. That is not
+			// guessing, so a wrong one counts once, and a known one is not checked or
+			// logged again. Otherwise one old password would lock out all firewalls at
+			// that address.
+			failure := h.feedFailure(username, hash, password)
+			known := h.knownFeedFailure(c, failure)
+			if hash != "" && !known && service.PasswordMatches(hash, password) {
+				c.Set("username", username)
+				c.Set("role", admin.Role)
+				c.Set("permissions", admin.Permissions)
+				c.Next()
+				return
+			}
+			zlog.Warn().Err(err).Str("username", username).Str("ip", c.ClientIP()).Msg("Failed Basic authentication attempt")
+			// A database error is not a wrong password, so it is not counted or logged as one.
+			if !known && (err == nil || errors.Is(err, sql.ErrNoRows)) {
+				actor := "system" // an unknown name may be a mistyped password, so keep it out of the audit log
+				if admin != nil {
+					actor = username
+				}
+				h.loginFailed(c, feedLogin, failure)
+				_ = h.pgRepo.LogAction(actor, "LOGIN_FAILURE", "REDACTED", "Invalid Basic credentials for a whitelist feed")
+			}
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "Unauthorized"})
 			return
 		}
@@ -487,34 +512,59 @@ func clearPendingAuth(session sessions.Session) {
 // timing matches a real (wrong-password) comparison, mitigating user enumeration.
 const dummyBcryptHash = "$2a$14$8SoUqALkURy/rkPRGnG8e.yDiNLVzjktsOA/SnEv7041dyo3nhaT6"
 
-// loginThrottle is the per-account sign-in backoff; it complements the
-// per-IP limiter, which distributed password spraying sidesteps.
+// loginThrottle is the sign-in backoff. It locks client addresses, never
+// accounts: anyone who knows an account name could otherwise lock its owner out.
 type loginThrottle interface {
-	LoginLocked(username string) bool
-	RecordLoginFailure(username string) time.Duration
-	ClearLoginFailures(username string)
+	LoginLocked(client string) bool
+	RecordLoginFailure(client, id string, once bool) time.Duration
+	KnownLoginFailure(client, id string) bool
+	ClearLoginFailures(client, id string)
 }
 
-// loginLocked answers a sign-in for an account in backoff. It runs before any
-// credential check and for unknown names too, so it reveals nothing.
-func (h *APIHandler) loginLocked(c *gin.Context, username string) bool {
+// The sign-in form and the feeds are counted apart, so that failures on one do not
+// stop the other at the same address.
+const (
+	formLogin = "form:"
+	feedLogin = "feed:"
+)
+
+const loginLockedMessage = "Too many failed sign-in attempts from your network. Try again later."
+
+// loginLocked reports whether the caller's address is in backoff. It runs before
+// any credential check, so the answer says nothing about the account.
+func (h *APIHandler) loginLocked(c *gin.Context, kind string) bool {
 	throttle, ok := h.redisRepo.(loginThrottle)
-	if !ok || !throttle.LoginLocked(username) {
-		return false
-	}
-	h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Too many failed sign-in attempts. Try again later."})
-	return true
+	return ok && throttle.LoginLocked(kind+security.ClientKey(c.ClientIP()))
 }
 
-func (h *APIHandler) loginFailed(username string) {
+// knownFeedFailure reports whether the caller's address already failed with this
+// credential.
+func (h *APIHandler) knownFeedFailure(c *gin.Context, failure string) bool {
+	throttle, ok := h.redisRepo.(loginThrottle)
+	return ok && throttle.KnownLoginFailure(feedLogin+security.ClientKey(c.ClientIP()), failure)
+}
+
+// loginFailed counts a failure under id: the account name on the form, feedFailure
+// on the feeds.
+func (h *APIHandler) loginFailed(c *gin.Context, kind, id string) {
 	throttle, ok := h.redisRepo.(loginThrottle)
 	if !ok {
 		return
 	}
-	if lock := throttle.RecordLoginFailure(username); lock > 0 {
-		zlog.Warn().Str("username", username).Dur("lock", lock).Msg("Sign-in locked after repeated failures")
-		_ = h.pgRepo.LogAction("system", "LOGIN_THROTTLED", "REDACTED", "Sign-in temporarily locked after repeated failures")
+	address := security.ClientKey(c.ClientIP())
+	if lock := throttle.RecordLoginFailure(kind+address, id, kind == feedLogin); lock > 0 {
+		zlog.Warn().Str("ip", c.ClientIP()).Dur("lock", lock).Msg("Sign-in from this address locked after repeated failures; if it is your proxy, add it to TRUSTED_PROXIES")
+		_ = h.pgRepo.LogAction("system", "LOGIN_THROTTLED", address, "Sign-in from this address temporarily locked after repeated failures")
 	}
+}
+
+// feedFailure returns a digest that identifies a wrong feed credential on every
+// replica. It is keyed, because a wrong password is often close to the right one, and
+// covers the account's password hash, so a password changed on the server is checked again.
+func (h *APIHandler) feedFailure(username, hash, password string) string {
+	mac := hmac.New(sha256.New, []byte(h.cfg.SecretKey))
+	mac.Write([]byte(username + "\x00" + hash + "\x00" + password))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func (h *APIHandler) VerifyFirstFactor(c *gin.Context) {
@@ -531,25 +581,31 @@ func (h *APIHandler) VerifyFirstFactor(c *gin.Context) {
 		return
 	}
 
-	if h.loginLocked(c, username) {
+	if h.loginLocked(c, formLogin) {
+		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": loginLockedMessage})
 		return
 	}
 
 	admin, err := h.pgRepo.GetAdmin(username)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		// Not a failed sign-in: an outage must not lock a whole network.
+		zlog.Error().Err(err).Msg("Account lookup failed during sign-in")
+		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Sign-in is temporarily unavailable. Try again later."})
+		return
+	}
 	if err != nil || admin == nil || admin.Disabled || admin.AuthSource == "entra" {
-		h.loginFailed(username)
+		h.loginFailed(c, formLogin, username)
 		// Run a dummy bcrypt comparison (same cost as real hashes) so the
 		// response time for unknown usernames matches that of a wrong password,
 		// preventing username enumeration via timing.
-		_ = bcrypt.CompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
+		_ = service.PasswordMatches(dummyBcryptHash, password)
 		_ = h.pgRepo.LogAction("system", "LOGIN_FAILURE", "REDACTED", "Invalid Operator ID (Enumeration Protection)")
 		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Invalid credentials"})
 		return
 	}
 
-	err = bcrypt.CompareHashAndPassword([]byte(admin.PasswordHash), []byte(password))
-	if err != nil {
-		h.loginFailed(username)
+	if !service.PasswordMatches(admin.PasswordHash, password) {
+		h.loginFailed(c, formLogin, username)
 		_ = h.pgRepo.LogAction(username, "LOGIN_FAILURE", "REDACTED", "Invalid Password (Enumeration Protection)")
 		h.renderHTML(c, http.StatusOK, "login_error.html", gin.H{"error": "Invalid credentials"})
 		return
@@ -635,7 +691,8 @@ func (h *APIHandler) Login(c *gin.Context) {
 		return
 	}
 
-	if h.loginLocked(c, username) {
+	if h.loginLocked(c, formLogin) {
+		h.renderHTML(c, http.StatusOK, "login.html", gin.H{"error": loginLockedMessage})
 		return
 	}
 
@@ -790,7 +847,7 @@ func (h *APIHandler) Login(c *gin.Context) {
 		}
 
 		if throttle, ok := h.redisRepo.(loginThrottle); ok {
-			throttle.ClearLoginFailures(username)
+			throttle.ClearLoginFailures(formLogin+security.ClientKey(c.ClientIP()), username)
 		}
 		_ = h.pgRepo.LogAction(username, "LOGIN_SUCCESS", "REDACTED", "")
 
@@ -802,7 +859,7 @@ func (h *APIHandler) Login(c *gin.Context) {
 	clearPendingAuth(session)
 	_ = session.Save()
 
-	h.loginFailed(username)
+	h.loginFailed(c, formLogin, username)
 	_ = h.pgRepo.LogAction(username, "LOGIN_FAILURE", "REDACTED", "Invalid TOTP or Credentials")
 
 	h.renderHTML(c, http.StatusOK, "login.html", gin.H{
