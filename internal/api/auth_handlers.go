@@ -134,9 +134,10 @@ func (h *APIHandler) AuthMiddleware() gin.HandlerFunc {
 				hash = admin.PasswordHash
 			}
 			// A firewall repeats its stored credential with every fetch. That is not
-			// guessing, so a wrong one is checked, counted and logged once. Otherwise one
-			// old password would lock out all firewalls at that address.
-			failure := feedFailure(username, hash, password)
+			// guessing, so a wrong one counts once, and a known one is not checked or
+			// logged again. Otherwise one old password would lock out all firewalls at
+			// that address.
+			failure := h.feedFailure(username, hash, password)
 			known := h.knownFeedFailure(c, failure)
 			if hash != "" && !known && service.PasswordMatches(hash, password) {
 				c.Set("username", username)
@@ -515,7 +516,7 @@ const dummyBcryptHash = "$2a$14$8SoUqALkURy/rkPRGnG8e.yDiNLVzjktsOA/SnEv7041dyo3
 // accounts: anyone who knows an account name could otherwise lock its owner out.
 type loginThrottle interface {
 	LoginLocked(client string) bool
-	RecordLoginFailure(client, id string) time.Duration
+	RecordLoginFailure(client, id string, once bool) time.Duration
 	KnownLoginFailure(client, id string) bool
 	ClearLoginFailures(client, id string)
 }
@@ -551,20 +552,17 @@ func (h *APIHandler) loginFailed(c *gin.Context, kind, id string) {
 		return
 	}
 	address := security.ClientKey(c.ClientIP())
-	if lock := throttle.RecordLoginFailure(kind+address, id); lock > 0 {
+	if lock := throttle.RecordLoginFailure(kind+address, id, kind == feedLogin); lock > 0 {
 		zlog.Warn().Str("ip", c.ClientIP()).Dur("lock", lock).Msg("Sign-in from this address locked after repeated failures; if it is your proxy, add it to TRUSTED_PROXIES")
 		_ = h.pgRepo.LogAction("system", "LOGIN_THROTTLED", address, "Sign-in from this address temporarily locked after repeated failures")
 	}
 }
 
-// failureKey is new in every process, so a stored digest cannot be used to find the
-// wrong password, which is often close to the right one.
-var failureKey = []byte(rand.Text())
-
-// feedFailure returns a digest that identifies a wrong feed credential. It covers the
-// account's password hash, so a password changed on the server is checked again.
-func feedFailure(username, hash, password string) string {
-	mac := hmac.New(sha256.New, failureKey)
+// feedFailure returns a digest that identifies a wrong feed credential on every
+// replica. It is keyed, because a wrong password is often close to the right one, and
+// covers the account's password hash, so a password changed on the server is checked again.
+func (h *APIHandler) feedFailure(username, hash, password string) string {
+	mac := hmac.New(sha256.New, []byte(h.cfg.SecretKey))
 	mac.Write([]byte(username + "\x00" + hash + "\x00" + password))
 	return hex.EncodeToString(mac.Sum(nil))
 }

@@ -34,10 +34,15 @@ func (r *RedisRepository) LoginLocked(client string) bool {
 // RecordLoginFailure counts a failed sign-in from client and returns the lock it
 // started (0 for none). The count is the client's total. It is stored per id, so that
 // ClearLoginFailures can take back one share and KnownLoginFailure can find a repeat.
-func (r *RedisRepository) RecordLoginFailure(client, id string) time.Duration {
+// With once, the same id never counts twice, not even in parallel requests.
+func (r *RedisRepository) RecordLoginFailure(client, id string, once bool) time.Duration {
 	key := "login_failures:" + client
 	pipe := r.client.TxPipeline()
-	pipe.HIncrBy(r.ctx, key, id, 1)
+	if once {
+		pipe.HSetNX(r.ctx, key, id, 1)
+	} else {
+		pipe.HIncrBy(r.ctx, key, id, 1)
+	}
 	pipe.Expire(r.ctx, key, loginFailureWindow)
 	counts := pipe.HVals(r.ctx, key)
 	if _, err := pipe.Exec(r.ctx); err != nil {

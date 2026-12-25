@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"blocklist/internal/models"
@@ -121,11 +122,25 @@ func TestFirewallWithAnOldPasswordDoesNotLockItsNeighbors(t *testing.T) {
 	require.Equal(t, http.StatusNoContent, l.feed(loginOffice, "old-firewall", "old-password"), "and so does one corrected on the server")
 }
 
+func TestParallelFetchesWithAnOldPasswordCountOnce(t *testing.T) {
+	l := newLoginLockTest(t)
+	slow, err := bcrypt.GenerateFromPassword([]byte(rightPassword), bcrypt.DefaultCost) // so that all six overlap
+	require.NoError(t, err)
+	l.account("old-firewall").PasswordHash = string(slow)
+	l.account("member")
+	var fetches sync.WaitGroup
+	for range 6 {
+		fetches.Go(func() { l.feed(loginOffice, "old-firewall", "old-password") })
+	}
+	fetches.Wait()
+	require.Equal(t, http.StatusNoContent, l.feed(loginOffice, "member", rightPassword))
+}
+
 func TestRepeatedFeedFailureCostsNoPasswordCheck(t *testing.T) {
 	l := newLoginLockTest(t)
 	l.account("member")
 	// Only a skipped check can refuse the right password.
-	l.h.redisRepo.(loginThrottle).RecordLoginFailure(feedLogin+loginOffice, feedFailure("member", l.hash, rightPassword))
+	l.h.redisRepo.(loginThrottle).RecordLoginFailure(feedLogin+loginOffice, l.h.feedFailure("member", l.hash, rightPassword), true)
 	require.Equal(t, http.StatusUnauthorized, l.feed(loginOffice, "member", rightPassword))
 	require.Equal(t, http.StatusNoContent, l.feed(loginElse, "member", rightPassword))
 }
@@ -184,8 +199,8 @@ func TestLockIgnoresDatabaseErrors(t *testing.T) {
 	l := newLoginLockTest(t)
 	throttle := l.h.redisRepo.(loginThrottle)
 	for range 4 { // one short of the limit
-		throttle.RecordLoginFailure(formLogin+loginOffice, "member")
-		throttle.RecordLoginFailure(feedLogin+loginOffice, "earlier")
+		throttle.RecordLoginFailure(formLogin+loginOffice, "member", false)
+		throttle.RecordLoginFailure(feedLogin+loginOffice, "earlier", false)
 	}
 	l.pg.On("GetAdmin", "member").Return(nil, errors.New("connection refused")).Twice()
 	require.Equal(t, http.StatusUnauthorized, l.feed(loginOffice, "member", rightPassword))
