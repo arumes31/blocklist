@@ -125,8 +125,9 @@ with persistent bind mounts.
    `POSTGRES_SSLMODE=require` (or stricter) for a remote database, and do not
    expose Redis beyond the host without a TLS tunnel; the app has no Redis TLS option.
 3. For GeoIP downloads, set `GEOIPUPDATE_ACCOUNT_ID` and `GEOIPUPDATE_LICENSE_KEY` and
-   make `./geoip_data` writable for the container's non-root user. Country/city/ASN
-   information depends on the available databases.
+   make `./geoip_data` writable for the container's non-root user (on Linux:
+   `mkdir -p geoip_data && sudo chown 100:101 geoip_data`). Country/city/ASN information
+   depends on the available databases.
 4. Start the configured stack:
 
    ```sh

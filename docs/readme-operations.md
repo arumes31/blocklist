@@ -353,7 +353,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `FORCE_HTTPS` | Redirect HTTP to HTTPS and always send `Secure` cookies; configure together with the reverse proxy | `false` |
 | `TRUSTED_PROXIES` | Exact reverse-proxy addresses/CIDRs allowed to set forwarded client IPs, comma-separated; replaces the list (loopback is always trusted) | `127.0.0.1` |
 | `ALLOW_BASIC_AUTH` | Also allow Basic auth (no TOTP) for `/api/v1/whitelists` and `/api/v1/whitelists2`; the `-raw` feeds always accept it | `false` |
-| `USE_CLOUDFLARE` | Send the HSTS header (one year, including subdomains) on every response, for TLS that ends at Cloudflare; client-IP detection uses only `TRUSTED_PROXIES` | `false` |
+| `USE_CLOUDFLARE` | Send the HSTS header (one year, including subdomains, with `preload`) on every response, for TLS that ends at Cloudflare; client-IP detection uses only `TRUSTED_PROXIES` | `false` |
 | `METRICS_ALLOWED_IPS` | Comma-separated exact source-IP allowlist for `/metrics`; CIDRs are not supported here | `127.0.0.1` |
 | `RATE_LIMIT` / `RATE_PERIOD` | General request limit and period in seconds | `500` / `30` |
 | `RATE_LIMIT_LOGIN` / `RATE_LIMIT_WEBHOOK` | Login/webhook limits for the configured period | `10` / `100` |
