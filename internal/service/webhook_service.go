@@ -28,11 +28,6 @@ func NewWebhookService(pg *repository.PostgresRepository, cfg *config.Config, re
 	}
 }
 
-// Start is deprecated/no-op as workers are now handled by asynq.Server in main
-func (s *WebhookService) Start(ctx context.Context) {
-	// No-op
-}
-
 // Notify enqueues event for every active receiver subscribed to it.
 // targetCountry is the ISO country code of the event's target address, or ""
 // when it is unknown. A receiver with a country filter only receives events

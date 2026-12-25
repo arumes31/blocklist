@@ -56,12 +56,9 @@ canvas:focus-visible { outline: 2px solid var(--red); outline-offset: -3px; }
     box-shadow: 0 2px 12px rgba(255, 0, 0, 0.15);
     backdrop-filter: blur(8px);
 }
-.header-main { display: flex; align-items: center; gap: 2rem; min-width: 0; }
-.header-title-menu { display: flex; align-items: center; flex-wrap: wrap; gap: 1.5rem; min-width: 0; }
 .header-container h2 { margin: 0; color: #fff; font-size: 1.5rem; font-weight: 600; }
 .header-container .banner { flex-shrink: 0; }
 .header-container .banner img { display: block; height: 40px; max-width: 100%; filter: drop-shadow(0 0 6px rgba(255, 0, 0, 0.4)); }
-.header-menu { display: flex; align-items: center; flex-wrap: wrap; gap: .8rem; }
 .header-container .btn {
     display: inline-flex;
     align-items: center;
@@ -79,10 +76,8 @@ canvas:focus-visible { outline: 2px solid var(--red); outline-offset: -3px; }
     box-shadow: 0 0 10px rgba(255, 0, 0, .08);
 }
 .header-container .btn-dark { background: rgba(255, 255, 255, .08); }
-.header-menu .btn { min-width: 120px; }
 .header-container .btn:hover { transform: translateY(-1px); box-shadow: 0 0 16px rgba(255, 0, 0, .2); }
 .header-container .btn[aria-current="page"] { border-color: var(--primary-red); background: rgba(255, 0, 0, .1); }
-.header-logout { flex-shrink: 0; }
 .threat-map-content { max-width: 2000px; margin: auto; font: 12px/1.5 var(--mono); }
 .mission-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 48px; padding: 7px 32px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; }
 .connection { display: flex; align-items: center; flex-shrink: 0; gap: 9px; letter-spacing: 1px; }
@@ -245,11 +240,6 @@ dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
 
 @media (max-width: 600px) {
     .header-container { position: static; align-items: flex-start; flex-wrap: wrap; padding: 1rem; }
-    .header-main { width: 100%; align-items: flex-start; flex-direction: column; gap: 1rem; }
-    .header-title-menu { width: 100%; gap: 1rem; }
-    .header-menu { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: .6rem; }
-    .header-menu .btn { min-width: 0; padding: .6rem .5rem; }
-    .header-logout { margin-left: auto; }
     .mission-bar { flex-wrap: wrap; justify-content: space-between; padding: 10px 16px; gap: 8px 12px; }
     #data-status { order: 3; width: 100%; text-align: left; }
     .refresh-status { gap: 10px; font-size: 10px; }

@@ -287,7 +287,7 @@ This is regression coverage, **not a guarantee that every possible button, input
 This performance package changes in-process work only; it adds no migration,
 deployment step, environment variable or data-retention change.
 
-- `/api/v1/raw` and Bloom synchronization read one Redis `HGETALL` snapshot as
+- `/api/v1/raw` reads one Redis `HGETALL` snapshot as
   before. A key-only decode path avoids retaining a second metadata map and
   reuses a cleared decode target. It still performs full `IPEntry` decoding:
   malformed/type-invalid records are skipped, and legacy/expired records keep
@@ -301,17 +301,11 @@ deployment step, environment variable or data-retention change.
   every application process. Untouched expired keys no longer accumulate over
   continued DNS activity. This is not a cap on live entries; an idle cache is
   swept when used again. Cached values are never refreshed merely by reading.
-- Bloom synchronization no longer holds its mutex during Redis I/O/decoding,
-  and merges in small batches without losing concurrent additions. During a
-  sync, negative checks go directly to Redis until the snapshot is merged;
-  this temporarily adds individual Redis reads instead of queuing requests
-  behind the snapshot. A failed sync leaves existing filter contents intact.
 
 `ip_service_dns_test.go` covers 64 simultaneous same-key requests, independent
 keys, positive/empty/error/partial-result TTLs, timeout/retry, cleanup of 10,000
 untouched expired keys, forced refresh, exclusion invalidation and spoofed PTR
-rejection. `ip_service_bloom_test.go` reproduces a delayed snapshot and verifies
-that block checks and new writes continue without losing blocks.
+rejection.
 `redis_keys_test.go` compares key-only reads with the previous decoder and
 includes a fuzz target; handler tests cover raw text, empty lists, IPv4/IPv6 and
 storage errors.

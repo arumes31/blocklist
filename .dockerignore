@@ -28,6 +28,7 @@ secrets/
 backups/
 geoip_data/
 postgres_data/
+redis_data/
 out.log
 err.log
 *.local.md

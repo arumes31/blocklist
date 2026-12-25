@@ -267,8 +267,6 @@ pre code { background: transparent; padding: 0; color: inherit; overflow-wrap: n
 @keyframes slideInRow { from { transform: translateY(-4px); } to { transform: translateY(0); } }
 tr.new-row { animation: highlight 1.2s ease-out; }
 .slide-in { animation: slideInRow 180ms ease-out; }
-.pulse-start { position: relative; }
-.pulse-start::after { content: ""; position: absolute; width: 4px; height: 4px; left: -7px; top: 50%; background: var(--accent); border-radius: 50%; }
 
 /* Existing modal / drawer state classes retain their behavior. */
 .modal, .modal-overlay { display: none; position: fixed; inset: 0; width: 100%; height: 100%; overflow-y: auto; z-index: 1500; background: #090b10c9; backdrop-filter: blur(3px); padding: 24px; }

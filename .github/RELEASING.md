@@ -1,6 +1,6 @@
 # Approving a production image
 
-`Docker Build and Check` builds on pushes to every branch and
+`Docker Build and Check` runs for pull requests and pushes to `main`, and
 can also be started through **Actions → Docker Build and Check → Run workflow**.
 Building is automatic; publishing `latest` requires a separate human approval.
 This workflow updates GHCR image tags. It does not connect to or restart production.
@@ -90,10 +90,10 @@ Registry tag updates are not transactional. If promotion fails after a write,
 inspect the publication record and current tag digests before retrying; do not
 assume a failed job means every tag stayed unchanged.
 
-Only `main` can publish container images. Other branches, including `test` and
-`v2b_test`, build and scan locally on the runner without pushing any image tags.
-Manual runs follow the same restriction. `v*` binary releases remain in the
-separate GoReleaser workflow and do not publish container tags.
+Only `main` can publish container images. Pull requests and manual runs on other
+branches build and scan locally on the runner without pushing any image tags.
+`v*` binary releases remain in the separate GoReleaser workflow and do not publish
+container tags.
 
 The image pipeline and package cleanup share one concurrency group; they cannot
 race each other and are not cancelled mid-publication by a newer push. GitHub

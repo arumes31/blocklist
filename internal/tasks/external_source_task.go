@@ -34,7 +34,3 @@ func (h *ExternalSourceTaskHandler) ProcessTask(ctx context.Context, t *asynq.Ta
 		return fmt.Errorf("unexpected task type: %s", t.Type())
 	}
 }
-
-func NewRefreshExternalSourcesTask() *asynq.Task {
-	return asynq.NewTask(TypeRefreshExternalSources, nil)
-}

@@ -78,9 +78,9 @@ avoids dependence on an external tile provider.
 
 | Role | Default access |
 | --- | --- |
-| Viewer | Read all workspace areas and metadata; export after verification. No changes. Passwords, MFA secrets and raw token values are never exposed. |
+| Viewer | Read all workspace areas and metadata except Whitelist 2; export after verification. No changes. Passwords, MFA secrets and raw token values are never exposed. |
 | Moderator | Viewer access plus unblock addresses, create whitelist entries and create exclusions. Cannot block addresses, delete whitelist/exclusion entries, or administer accounts, roles and integrations. |
-| Editor | All current workspace, enforcement, configuration and access-management permissions. |
+| Editor | All current workspace, enforcement, configuration and access-management permissions except Whitelist 2. |
 | Configured recovery administrator | The local account named by `GUIAdmin` has all current permissions independently of managed roles; it remains protected from role/status changes. |
 
 In **Roles**, create custom roles and edit their individual capabilities. Built-in
@@ -265,7 +265,8 @@ deleting only the local record can allow recreation at the next eligible sign-in
 
 ## API endpoints
 
-Use `/docs` for the interactive reference and `/openapi.json` for the schema.
+Use `/docs` for the interactive reference and `/openapi.json` for the schema. They
+cover the data feeds, statistics, webhook and saved views, but not every route below.
 Protected endpoints accept an authorized browser session or appropriately scoped
 Bearer token, except sensitive actions that explicitly require browser verification.
 Basic authentication with a local user is **always accepted** on
@@ -277,7 +278,9 @@ the login rate limit.
 
 | Endpoint | Purpose / access |
 | --- | --- |
-| `GET /health` | Health check; no account authentication |
+| `GET /health` | Redis and PostgreSQL state; no account authentication. Answers `200` even when a store is down: read `status` (`UP` or `DEGRADED`) in the body |
+| `GET /ready` | Redis state; no account authentication. Answers `200` even when Redis is down: read `dependencies.redis` in the body |
+| `GET /metrics` | Prometheus metrics; only for addresses in `METRICS_ALLOWED_IPS` |
 | `GET /api/v1/raw` | Public newline-separated blocked IPs; no account authentication. Expired blocks are left out without waiting for cleanup (the feed is cached for 5 seconds) |
 | `GET /api/v1/ips` | Paginated, filtered block records; `view_ips` |
 | `GET /api/v1/ips_list` | Complete JSON object keyed by IP, with entry metadata; `view_ips` |
@@ -286,23 +289,34 @@ the login rate limit.
 | `GET /api/v1/whitelists-raw` | Newline-separated whitelist; `view_ips` |
 | `GET /api/v1/whitelists2` | Whitelist 2 JSON records; `view_whitelist2` |
 | `GET /api/v1/whitelists2-raw` | Newline-separated whitelist 2; `view_whitelist2` |
+| `GET /api/v1/excluded` | Excluded list JSON records; `view_excluded`, `manage_excluded` or `exclude_ips` |
 | `GET /api/v1/stats` | Aggregate statistics and top countries/ASNs/reasons; `view_stats` |
 | `GET /api/v1/ips/export` | Filtered CSV or NDJSON; `export_data` plus recent browser verification |
 | `POST /api/v1/webhook` | Inbound block/unblock/whitelist actions; action-specific permission |
 
-`POST /api/v1/webhook` supports `ban`, `unban`, `unban-ip`, `whitelist`,
-`selfwhitelist`, `whitelist2` and `selfwhitelist2` (whitelist 2 actions need
-`whitelist2_ips`). For example, send this JSON with a scoped Bearer token to create
-a temporary block in a test deployment:
+The workspace pages use further routes, each limited to the matching permission:
+`/api/v1/views`, `/api/v1/roles`, `/api/v1/settings/webhooks`,
+`/api/v1/settings/tokens`, `/api/v1/admin/tokens`, `/api/v1/excluded/sources` and the
+form actions `/block`, `/unblock`, `/bulk_block`, `/bulk_unblock`, `/add_whitelist`,
+`/remove_whitelist`, `/add_whitelist2`, `/remove_whitelist2`, `/add_excluded` and
+`/remove_excluded`. Role and token changes also need recent browser verification.
+
+`POST /api/v1/webhook` supports `ban` (or `ban-ip`), `unban` (or `unban-ip`,
+`delete-ban`), `whitelist`, `selfwhitelist`, `whitelist2` and `selfwhitelist2`
+(whitelist 2 actions need `whitelist2_ips`). For example, send this JSON with a scoped
+Bearer token to create a temporary block in a test deployment:
 
 ```json
 {"ip":"203.0.113.42","act":"ban","reason":"manual test","persist":false,"ttl":3600}
 ```
 
-Use `persist: true` for a persistent block. `selfwhitelist` / `selfwhitelist2` use the caller's
-source IP instead of an `ip` field. Source-IP restrictions and forwarded addresses
-depend on `TRUSTED_PROXIES` and, where applicable, `USE_CLOUDFLARE`; trust only the
-actual proxies in front of the application, never arbitrary client-supplied headers.
+`ttl` applies only to `ban` / `ban-ip`. It is in seconds: 24 hours when omitted, at most
+365 days. Use `persist: true` for a persistent block. Whitelist actions ignore both
+fields: a `whitelist` entry does not expire, a `selfwhitelist` entry expires after
+24 hours, and `whitelist2` / `selfwhitelist2` entries expire 3 hours after they were last
+added. `selfwhitelist` / `selfwhitelist2` use the caller's source IP instead of an `ip`
+field. Source-IP restrictions and forwarded addresses depend on `TRUSTED_PROXIES`; trust
+only the actual proxies in front of the application, never arbitrary client-supplied headers.
 Loopback is always trusted; `TRUSTED_PROXIES` replaces every other entry, and
 private, Docker or VPN ranges are no longer trusted implicitly. Behind a reverse
 proxy, set it to that proxy's exact address (for example its Docker network IP).
@@ -311,13 +325,16 @@ proxy, set it to that proxy's exact address (for example its Docker network IP).
 
 The application reads environment variables at startup. Names are case-sensitive
 in Linux containers: use **`GUIAdmin`** and **`GUIPassword`**, not uppercase aliases.
+Booleans are on only for exactly `true` or `1`; any other value, including `TRUE`, means
+off. A number that cannot be parsed falls back to its default, except for the event
+and audit retention limits, which stop startup.
 The following are application defaults; Compose/deployment settings can override
 them. See [config.go](../internal/config/config.go) for the complete list and
 [Entra configuration](../ENTRA_SETUP.md#configuration) for the identity-specific options.
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults and placeholders are rejected |
+| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults, placeholders and values under 16 bytes are rejected |
 | `TOTP_ENCRYPTION_KEY` | Key for encrypting authenticator (TOTP) secrets in PostgreSQL (AES-256-GCM); same strength rules as `SECRET_KEY`. Set it to rotate `SECRET_KEY` independently. If the effective key changes, local accounts cannot sign in until an administrator resets their authenticator (or, for the recovery account, `admins.token` is cleared in the database). | `SECRET_KEY` |
 | `<NAME>_FILE` | For any text setting, read the value from this file instead of the variable (Docker/Kubernetes secrets), e.g. `SECRET_KEY_FILE`, `GUIPassword_FILE`, `REDIS_PASSWORD_FILE`. An unreadable file stops startup. | (unset) |
 | `POSTGRES_PASSWORD` | Password added to `POSTGRES_URL`/`POSTGRES_READ_URL` when the URL names a user without one; with `POSTGRES_PASSWORD_FILE` the password stays out of the environment. | (empty) |
@@ -325,19 +342,20 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `REDIS_HOST` | Redis server hostname | `localhost` |
 | `REDIS_PORT` | Redis server port | `6379` |
 | `REDIS_PASSWORD` | Redis password | (empty) |
-| `REDIS_DB` | Redis database for IP storage | `0` |
+| `REDIS_DB` | Redis database for IP storage and task queues; browser sessions always use database `0` | `0` |
 | `REDIS_LIM_DB` | Redis database for rate limiting | `1` |
 | `POSTGRES_URL` | Primary PostgreSQL connection string; explicitly configure credentials and transport security | Must be set |
 | `POSTGRES_READ_URL` | Optional read connection; leave unchanged unless deliberately configuring a replica | Same as `POSTGRES_URL` |
 | `GUIAdmin` | Configuration-managed local recovery administrator | `admin` |
-| `GUIPassword` | Initial recovery password, required when seeding that account; not a password-reset setting | (empty) |
+| `GUIPassword` | Initial recovery password, at most 72 bytes, required when seeding that account; not a password-reset setting | (empty) |
+| `GUIToken` | Optional authenticator (TOTP) secret in base32, used only when seeding that account; leave unset to enroll at first sign-in | (empty) |
 | `DISABLE_GUIADMIN_LOGIN` | Disable the configured recovery account's normal login; keep recovery available unless deliberately retiring it | `false` |
 | `COOKIE_SECURE` | Send cookies only over HTTPS; set `false` only for plain-HTTP localhost testing | `true` |
 | `COOKIE_SAMESITE_STRICT` | Stricter cookie policy; validate cross-site Entra callbacks before enabling | `false` |
-| `FORCE_HTTPS` | HTTPS redirect setting; configure together with the reverse proxy | `false` |
+| `FORCE_HTTPS` | Redirect HTTP to HTTPS and always send `Secure` cookies; configure together with the reverse proxy | `false` |
 | `TRUSTED_PROXIES` | Exact reverse-proxy addresses/CIDRs allowed to set forwarded client IPs, comma-separated; replaces the list (loopback is always trusted) | `127.0.0.1` |
 | `ALLOW_BASIC_AUTH` | Also allow Basic auth (no TOTP) for `/api/v1/whitelists` and `/api/v1/whitelists2`; the `-raw` feeds always accept it | `false` |
-| `USE_CLOUDFLARE` | Enable Cloudflare client-IP handling with a correctly restricted proxy path | `false` |
+| `USE_CLOUDFLARE` | Send the HSTS header (one year, including subdomains, with `preload`) on every response, for TLS that ends at Cloudflare; client-IP detection uses only `TRUSTED_PROXIES` | `false` |
 | `METRICS_ALLOWED_IPS` | Comma-separated exact source-IP allowlist for `/metrics`; CIDRs are not supported here | `127.0.0.1` |
 | `RATE_LIMIT` / `RATE_PERIOD` | General request limit and period in seconds | `500` / `30` |
 | `RATE_LIMIT_LOGIN` / `RATE_LIMIT_WEBHOOK` | Login/webhook limits for the configured period | `10` / `100` |
@@ -345,7 +363,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `SESSION_IDLE_MINUTES` | Sign out browser sessions after this many minutes without activity (`0` disables), and close their live-update WebSockets at the same point; the 7-day cookie lifetime still applies | `720` |
 | `LOGWEB` | Enable verbose web logging (debug level) | `false` |
 | `BLOCKED_RANGES` | Despite its name, these comma-separated CIDRs are protected from being blocked; this does not create whitelist records | (empty) |
-| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind download credentials for City/ASN databases | (empty) |
+| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind credentials for downloading the City/ASN databases; in the container the files go to `/home/blocklist/geoip` (`./geoip_data` on the host with Compose). A server run from source saves them to `./geoip_data` but does not read that folder: copy each new download to `/usr/share/GeoIP` and restart the server | (empty) |
 | `ENABLE_OUTBOUND_WEBHOOKS` | Master switch for outbound notifications | `false` |
 | `SMTP_HOST` | SMTP server for alerts | `""` |
 | `SMTP_PORT` | SMTP port | `587` |
@@ -446,16 +464,13 @@ authentication cache or weakening enforcement:
 
 - Dashboard statistics share a five-second snapshot per process; concurrent
   refreshes share the calculation. Search and enforcement do not use this cache.
-- Raw-list generation and Bloom synchronization avoid retaining a second metadata
-  map when only keys are needed. They still read the same Redis `HGETALL` snapshot
-  and validate records; this lowers processing allocations, not Redis payload size.
+- Raw-list generation avoids retaining a second metadata map when only keys are
+  needed. It still reads the same Redis `HGETALL` snapshot and validates records;
+  this lowers processing allocations, not Redis payload size.
 - Concurrent DNS misses for the same name/address share one lookup. Positive,
   negative and timeout behavior remain intact; expiry sweeps run at most once
   a minute per cache during use, removing unused expired entries. This does not
   impose a cap on live cache entries.
-- Bloom refresh no longer holds its lock during Redis I/O/decoding. During sync,
-  negative checks fall back to Redis until the new snapshot is merged, preserving
-  enforcement while avoiding a long shared-lock wait.
 - Dashboard paging, coalesced refreshes and bounded map activity limit browser work.
 - Docker builds minify external JavaScript with locked Terser dependencies before
   embedding assets into the Go binary. Tracked sources, script URLs and load order
@@ -482,13 +497,13 @@ CodeQL, dependency review and Trivy scans. Dependabot covers Go, npm, Docker and
 GitHub Actions dependencies. See [security checks](../.github/SECURITY_CHECKS.md) for
 each workflow's triggers, reviewed exceptions and repository settings.
 
-The **Docker Build and Check** workflow builds/checks branches, but **only `main`
-can publish images**. On main, the pipeline publishes a uniquely tagged candidate,
-scans its exact digest and runs runtime/browser checks against that image. A
-reviewer must approve the protected **`production`** environment before the same
-tested digest is promoted to `main`, `latest` and the full commit-SHA tag; no
-rebuild occurs during promotion. Manual workflow dispatch on main uses these
-same gates. Test/feature branches do not publish image tags.
+The **Docker Build and Check** workflow runs for pull requests, pushes to `main` and
+manual dispatch, but **only `main` can publish images**. On main, the pipeline
+publishes a uniquely tagged candidate, scans its exact digest and runs runtime/browser
+checks against that image. A reviewer must approve the protected **`production`**
+environment before the same tested digest is promoted to `main`, `latest` and the
+full commit-SHA tag; no rebuild occurs during promotion. Manual workflow dispatch on
+main uses these same gates. Test/feature branches do not publish image tags.
 
 The registry image is `ghcr.io/arumes31/blocklist`. Use a recorded image digest
 when you need a reproducible deployment rather than relying only on `latest`.
