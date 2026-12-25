@@ -744,12 +744,17 @@ func (h *APIHandler) Stats(c *gin.Context) {
 
 func (h *APIHandler) Settings(c *gin.Context) {
 	username, _ := c.Get("username")
-	// /settings is also open to manage_api_tokens alone; outbound webhook URLs
-	// often embed credentials, so only view_settings or manage_webhooks see them.
+	// /settings is also open to manage_api_tokens alone. Outbound webhook URLs
+	// often embed credentials, so view_settings sees only their host.
 	showWebhooks := h.can(c, "view_settings") || h.can(c, "manage_webhooks")
 	var webhooks []models.OutboundWebhook
 	if showWebhooks {
 		webhooks, _ = h.pgRepo.GetActiveWebhooks()
+		if !h.can(c, "manage_webhooks") {
+			for i := range webhooks {
+				webhooks[i].URL = urlHost(webhooks[i].URL)
+			}
+		}
 	}
 	tokens, _ := h.pgRepo.GetAPITokens(username.(string))
 
@@ -841,7 +846,7 @@ func (h *APIHandler) logExplorer(c *gin.Context, category string) {
 	}
 	title, description, path := "System audit logs", "Sign-ins, account access, roles, and configuration changes.", "/audit-logs"
 	actions := []string{
-		"LOGIN_SUCCESS", "LOGIN_FAILURE", "ENTRA_LOGIN_SUCCESS", "ENTRA_LOGIN_FAILURE", "TOTP_SETUP",
+		"LOGIN_SUCCESS", "LOGIN_FAILURE", "LOGIN_THROTTLED", "ENTRA_LOGIN_SUCCESS", "ENTRA_LOGIN_FAILURE", "TOTP_SETUP",
 		"CREATE_ADMIN", "DELETE_ADMIN", "DISABLE_ADMIN", "ENABLE_ADMIN", "CHANGE_PASSWORD", "RESET_TOTP",
 		"CHANGE_PERMISSIONS", "CREATE_ROLE", "UPDATE_ROLE", "DELETE_ROLE", "ASSIGN_ROLE", "CREATE_TOKEN",
 		"DELETE_TOKEN", "UPDATE_TOKEN_PERMS", "ADMIN_REVOKE_TOKEN", "ADD_EXTERNAL_SOURCE", "DELETE_EXTERNAL_SOURCE",

@@ -425,3 +425,26 @@ func TestAuthService_Integration(t *testing.T) {
 		assert.False(t, svc.VerifyTOTP("ghost", passCode))
 	})
 }
+
+func TestPasswordMatchesWaitsForAFreeSlot(t *testing.T) {
+	hash, err := bcrypt.GenerateFromPassword([]byte("synthetic-password"), bcrypt.MinCost)
+	require.NoError(t, err)
+	require.False(t, PasswordMatches(string(hash), "wrong"))
+	require.False(t, PasswordMatches("", ""), "an account without a password")
+
+	for range cap(passwordSlots) {
+		passwordSlots <- struct{}{}
+	}
+	done := make(chan bool, 1)
+	go func() { done <- PasswordMatches(string(hash), "synthetic-password") }()
+	select {
+	case matched := <-done:
+		t.Error("a password check ran although every slot was taken")
+		done <- matched
+	case <-time.After(50 * time.Millisecond):
+	}
+	for range cap(passwordSlots) {
+		<-passwordSlots
+	}
+	require.True(t, <-done)
+}

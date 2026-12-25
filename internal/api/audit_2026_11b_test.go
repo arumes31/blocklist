@@ -90,12 +90,16 @@ func TestAPIHandler_PolicyWritesRejectUnrecordableReason(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// manage_api_tokens alone opens /settings but must not reveal outbound
-// webhook URLs, which often embed credentials.
+// Outbound webhook URLs often embed credentials: manage_api_tokens alone opens
+// /settings without the webhooks, and view_settings sees only their host.
 func TestAPIHandler_SettingsHidesWebhooksWithoutWebhookPermission(t *testing.T) {
 	h, _, pgRepo, _, _ := setupTest()
 	pgRepo.On("GetAPITokens", "tokenadmin").Return([]models.APIToken{}, nil)
-	pgRepo.On("GetActiveWebhooks").Return([]models.OutboundWebhook{{ID: 1, URL: "https://hooks.example.test/secret-path", Events: "block", Active: true}}, nil)
+	for range 3 { // a fresh list per request, as from the database
+		pgRepo.On("GetActiveWebhooks").Return([]models.OutboundWebhook{{
+			ID: 1, URL: "https://user:secret-login@hooks.example.test/secret-path?key=secret-query", Events: "block", Active: true,
+		}}, nil).Once()
+	}
 
 	render := func(perms string) string {
 		w := httptest.NewRecorder()
@@ -113,8 +117,11 @@ func TestAPIHandler_SettingsHidesWebhooksWithoutWebhookPermission(t *testing.T) 
 	assert.NotContains(t, body, "Outbound Webhooks")
 	pgRepo.AssertNotCalled(t, "GetActiveWebhooks")
 
-	assert.Contains(t, render("gui_read,view_settings"), "secret-path")
-	assert.Contains(t, render("gui_read,manage_webhooks"), "secret-path")
+	body = render("gui_read,view_settings")
+	assert.Contains(t, body, "<code>hooks.example.test</code>")
+	assert.NotContains(t, body, "secret-")
+	assert.Contains(t, render("gui_read,manage_webhooks"), "secret-path?key=secret-query")
+	assert.Contains(t, render("gui_read,view_settings,manage_webhooks"), "secret-path?key=secret-query")
 }
 
 // A WebSocket must close once its session has been idle past

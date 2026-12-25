@@ -273,8 +273,10 @@ Basic authentication with a local user is **always accepted** on
 `GET /api/v1/whitelists-raw` and `GET /api/v1/whitelists2-raw`, without TOTP, because firewalls fetch that feed with
 a plain username and password. Setting `ALLOW_BASIC_AUTH=true` also enables it
 for `GET /api/v1/whitelists` and `GET /api/v1/whitelists2`; it is not a general API or Entra-password fallback. Basic auth cannot
-check TOTP, so prefer a scoped Bearer token; enabled Basic attempts are subject to
-the login rate limit.
+check TOTP, so prefer a scoped Bearer token. Basic attempts are subject to the
+login rate limit and the [sign-in backoff](#security-notes-for-operators), wrong
+credentials appear in the system audit log, and `DISABLE_GUIADMIN_LOGIN` refuses the
+recovery account here too.
 
 | Endpoint | Purpose / access |
 | --- | --- |
@@ -349,7 +351,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `GUIAdmin` | Configuration-managed local recovery administrator | `admin` |
 | `GUIPassword` | Initial recovery password, at most 72 bytes, required when seeding that account; not a password-reset setting | (empty) |
 | `GUIToken` | Optional authenticator (TOTP) secret in base32, used only when seeding that account; leave unset to enroll at first sign-in | (empty) |
-| `DISABLE_GUIADMIN_LOGIN` | Disable the configured recovery account's normal login; keep recovery available unless deliberately retiring it | `false` |
+| `DISABLE_GUIADMIN_LOGIN` | Disable the configured recovery account's normal login and its Basic auth for the whitelist feeds; keep recovery available unless deliberately retiring it | `false` |
 | `COOKIE_SECURE` | Send cookies only over HTTPS; set `false` only for plain-HTTP localhost testing | `true` |
 | `COOKIE_SAMESITE_STRICT` | Stricter cookie policy; validate cross-site Entra callbacks before enabling | `false` |
 | `FORCE_HTTPS` | Redirect HTTP to HTTPS and always send `Secure` cookies; configure together with the reverse proxy | `false` |
@@ -357,8 +359,8 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `ALLOW_BASIC_AUTH` | Also allow Basic auth (no TOTP) for `/api/v1/whitelists` and `/api/v1/whitelists2`; the `-raw` feeds always accept it | `false` |
 | `USE_CLOUDFLARE` | Send the HSTS header (one year, including subdomains, with `preload`) on every response, for TLS that ends at Cloudflare; client-IP detection uses only `TRUSTED_PROXIES` | `false` |
 | `METRICS_ALLOWED_IPS` | Comma-separated exact source-IP allowlist for `/metrics`; CIDRs are not supported here | `127.0.0.1` |
-| `RATE_LIMIT` / `RATE_PERIOD` | General request limit and period in seconds | `500` / `30` |
-| `RATE_LIMIT_LOGIN` / `RATE_LIMIT_WEBHOOK` | Login/webhook limits for the configured period | `10` / `100` |
+| `RATE_LIMIT` / `RATE_PERIOD` | General request limit per client and period in seconds. A client is one IPv4 address or one IPv6 `/64` network | `500` / `30` |
+| `RATE_LIMIT_LOGIN` / `RATE_LIMIT_WEBHOOK` | Login/webhook limits per client for the configured period | `10` / `100` |
 | `RUN_WORKER_IN_PROCESS` | Run maintenance and task workers in the server | `true` |
 | `SESSION_IDLE_MINUTES` | Sign out browser sessions after this many minutes without activity (`0` disables), and close their live-update WebSockets at the same point; the 7-day cookie lifetime still applies | `720` |
 | `LOGWEB` | Enable verbose web logging (debug level) | `false` |
@@ -528,11 +530,18 @@ conservative package cleanup. Binary releases through GoReleaser remain separate
   (or `TOTP_ENCRYPTION_KEY`) in your backups' key escrow: a database restored
   without it needs an authenticator reset for every local account. An older
   image cannot read encrypted secrets, so an image rollback needs the same reset.
-- **Sign-in backoff:** five failed sign-ins for one account name start a 30-second
-  lock that doubles with each further failure, up to 15 minutes, and resets
-  after an hour without failures or a successful sign-in. Someone who knows an
-  account name can keep it locked; Entra sign-in and API tokens are unaffected.
-  Lock events appear in the system audit log as `LOGIN_THROTTLED`.
+- **Sign-in backoff:** accounts are never locked, only client addresses (for IPv6 the
+  whole `/64` network). Five failed sign-ins from one address, for any accounts, start a
+  30-second lock that doubles with each further failure, up to 15 minutes. The count
+  resets after an hour without new failures; a successful sign-in on the login page takes
+  back that account's own failures. The Basic auth feeds are counted separately, and there
+  each wrong credential counts once: a firewall that keeps sending an old password does
+  not lock out others at the same address. Entra sign-in and API tokens are unaffected.
+  Lock events appear in the system audit log as `LOGIN_THROTTLED` with the address. If
+  that is your reverse proxy's address, `TRUSTED_PROXIES` is missing it and all users
+  share one lock.
+- **Outbound webhook URLs** can contain credentials. The Settings page shows them in full
+  only with `manage_webhooks`; with `view_settings` alone it shows the host.
 - **Blocked addresses and the workspace:** a blocked address is refused before
   authentication, except for sign-in, an already signed-in browser session from
   that address, and `/api/v1/webhook` (which authenticates every request). An
@@ -568,7 +577,13 @@ conservative package cleanup. Binary releases through GoReleaser remain separate
    session, `/openapi.json` needs sign-in, and accounts created through the legacy
    account API need a password of 12 to 72 bytes. Scripts relying on the old
    behaviour must be adjusted. If you use the example Compose file, note that it
-   now passes secrets as files; your `.env` variables stay the same.
+   now passes secrets as files; your `.env` variables stay the same. A firewall that
+   fetches a whitelist feed with the recovery account is refused while
+   `DISABLE_GUIADMIN_LOGIN` is on: give it a scoped token or another account.
+   Servers in one IPv6 `/64` network share one request limit; raise
+   `RATE_LIMIT_WEBHOOK` in the Compose file if many of them report bans at the same time.
+   Sign-in is now locked per address, so check `TRUSTED_PROXIES` before you deploy: if
+   your reverse proxy is missing there, a few wrong passwords lock sign-in for everyone.
 6. Check scoped integration tokens with their existing clients. Migrations preserve
    their stored data, but owner role reductions and account disabling intentionally
    restrict access. Run disposable upgrade tests separately, not against production.

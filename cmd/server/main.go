@@ -538,7 +538,9 @@ func setupRateLimiters(cfg *config.Config) (main, login, webhook gin.HandlerFunc
 		if err != nil {
 			zlog.Fatal().Err(err).Msgf("Failed to create limiter store: %s", prefix)
 		}
-		return mgin.NewMiddleware(limiter.New(limitStore, rate))
+		return mgin.NewMiddleware(limiter.New(limitStore, rate), mgin.WithKeyGetter(func(c *gin.Context) string {
+			return security.ClientKey(c.ClientIP())
+		}))
 	}
 
 	main = createLimiter(cfg.RateLimit, cfg.RatePeriod, "limiter_main")

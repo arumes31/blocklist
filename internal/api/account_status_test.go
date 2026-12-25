@@ -113,6 +113,7 @@ func TestDisabledAccountRejectsEveryAuthenticationPath(t *testing.T) {
 				req.Header.Set("Authorization", "Bearer synthetic-token")
 			case "basic":
 				h.cfg.AllowBasicAuth = true
+				pg.On("LogAction", "member", "LOGIN_FAILURE", "REDACTED", mock.Anything).Return(nil).Once()
 				req.URL.Path = "/api/v1/whitelists-raw"
 				req.SetBasicAuth("member", "synthetic-password")
 			case "session", "session check":

@@ -41,6 +41,16 @@ func isValidExclusionValue(input string) bool {
 	return fqdnPattern.MatchString(host)
 }
 
+// urlHost returns the host of a destination URL. Path, query and user info can be
+// credentials, so only the host is shown to people who cannot manage the URL.
+func urlHost(raw string) string {
+	u, err := url.ParseRequestURI(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 // Excluded renders the excluded-list management page.
 func (h *APIHandler) Excluded(c *gin.Context) {
 	username, _ := c.Get("username")
@@ -68,13 +78,9 @@ func (h *APIHandler) Excluded(c *gin.Context) {
 	}
 	sources := make([]visibleSource, 0, len(externalSources))
 	for _, src := range externalSources {
-		host := ""
-		if u, err := url.ParseRequestURI(src.URL); err == nil {
-			host = u.Hostname()
-		}
 		sources = append(sources, visibleSource{
 			ID: src.ID, FailureCount: src.FailureCount, Name: src.Name,
-			Host: host, SourceType: src.SourceType, LastRefreshTS: src.LastRefreshTS,
+			Host: urlHost(src.URL), SourceType: src.SourceType, LastRefreshTS: src.LastRefreshTS,
 			Failed: src.LastError != "",
 		})
 	}

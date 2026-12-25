@@ -1,15 +1,18 @@
 package repository
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 const (
-	loginFreeFailures  = 5                // failures per account before any delay
+	loginFreeFailures  = 5                // failures per client before any delay
 	loginFailureWindow = time.Hour        // quiet time after which the count resets
-	loginMaxLock       = 15 * time.Minute // cap, so an attacker cannot lock an account out for long
+	loginMaxLock       = 15 * time.Minute // cap, so a corrected password works again soon
 )
 
 // loginLockFor returns how long sign-in stays locked after the given number of
-// consecutive failures: 30s from the fifth, doubling up to loginMaxLock.
+// failures: 30s from the fifth, doubling up to loginMaxLock.
 func loginLockFor(failures int64) time.Duration {
 	if failures < loginFreeFailures {
 		return 0
@@ -21,30 +24,46 @@ func loginLockFor(failures int64) time.Duration {
 	return min(lock, loginMaxLock)
 }
 
-// LoginLocked reports whether sign-in for username is in a backoff period.
-// Redis errors read as "not locked": the per-IP limiter still applies.
-func (r *RedisRepository) LoginLocked(username string) bool {
-	n, err := r.client.Exists(r.ctx, "login_lock:"+username).Result()
+// LoginLocked reports whether sign-in from client is in a backoff period.
+// Redis errors read as "not locked": the rate limiter still applies.
+func (r *RedisRepository) LoginLocked(client string) bool {
+	n, err := r.client.Exists(r.ctx, "login_lock:"+client).Result()
 	return err == nil && n > 0
 }
 
-// RecordLoginFailure counts a failed sign-in for username, whether or not the
-// account exists, and returns the lock it started (0 for none).
-func (r *RedisRepository) RecordLoginFailure(username string) time.Duration {
-	key := "login_fail:" + username
-	failures, err := r.client.Incr(r.ctx, key).Result()
-	if err != nil {
+// RecordLoginFailure counts a failed sign-in from client and returns the lock it
+// started (0 for none). The count is the client's total. It is stored per id, so that
+// ClearLoginFailures can take back one share and KnownLoginFailure can find a repeat.
+func (r *RedisRepository) RecordLoginFailure(client, id string) time.Duration {
+	key := "login_failures:" + client
+	pipe := r.client.TxPipeline()
+	pipe.HIncrBy(r.ctx, key, id, 1)
+	pipe.Expire(r.ctx, key, loginFailureWindow)
+	counts := pipe.HVals(r.ctx, key)
+	if _, err := pipe.Exec(r.ctx); err != nil {
 		return 0
 	}
-	r.client.Expire(r.ctx, key, loginFailureWindow)
+	var failures int64
+	for _, count := range counts.Val() {
+		n, _ := strconv.ParseInt(count, 10, 64)
+		failures += n
+	}
 	lock := loginLockFor(failures)
-	if lock == 0 || r.client.Set(r.ctx, "login_lock:"+username, 1, lock).Err() != nil {
+	if lock == 0 || r.client.Set(r.ctx, "login_lock:"+client, 1, lock).Err() != nil {
 		return 0
 	}
 	return lock
 }
 
-// ClearLoginFailures resets the count after a successful sign-in.
-func (r *RedisRepository) ClearLoginFailures(username string) {
-	r.client.Del(r.ctx, "login_fail:"+username, "login_lock:"+username)
+// KnownLoginFailure reports whether the count of client already contains id.
+func (r *RedisRepository) KnownLoginFailure(client, id string) bool {
+	known, err := r.client.HExists(r.ctx, "login_failures:"+client, id).Result()
+	return err == nil && known
+}
+
+// ClearLoginFailures takes back the failures of one id, after that account signed in.
+// Failures for other accounts stay: an account holder must not be able to reset
+// the count while guessing someone else's password.
+func (r *RedisRepository) ClearLoginFailures(client, id string) {
+	r.client.HDel(r.ctx, "login_failures:"+client, id)
 }
