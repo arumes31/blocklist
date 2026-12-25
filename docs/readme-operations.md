@@ -363,7 +363,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `SESSION_IDLE_MINUTES` | Sign out browser sessions after this many minutes without activity (`0` disables), and close their live-update WebSockets at the same point; the 7-day cookie lifetime still applies | `720` |
 | `LOGWEB` | Enable verbose web logging (debug level) | `false` |
 | `BLOCKED_RANGES` | Despite its name, these comma-separated CIDRs are protected from being blocked; this does not create whitelist records | (empty) |
-| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind credentials for downloading the City/ASN databases; in the container the files go to `/home/blocklist/geoip` (`./geoip_data` on the host with Compose). A server run from source saves them to `./geoip_data` but does not read that folder: copy them to `/usr/share/GeoIP` and restart it | (empty) |
+| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind credentials for downloading the City/ASN databases; in the container the files go to `/home/blocklist/geoip` (`./geoip_data` on the host with Compose). A server run from source saves them to `./geoip_data` but does not read that folder: copy each new download to `/usr/share/GeoIP` and restart the server | (empty) |
 | `ENABLE_OUTBOUND_WEBHOOKS` | Master switch for outbound notifications | `false` |
 | `SMTP_HOST` | SMTP server for alerts | `""` |
 | `SMTP_PORT` | SMTP port | `587` |
