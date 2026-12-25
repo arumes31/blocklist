@@ -1,5 +1,5 @@
 # Stage 1: Minify embedded JavaScript without modifying tracked source files.
-FROM node:26.15.1-alpine3.24@sha256:dd6f241b9c59c6b93629e3b597f4581a834bce342b9834a68cd6cb264abe113f AS assets
+FROM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS assets
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -9,7 +9,7 @@ COPY cmd/server/static/js ./cmd/server/static/js
 RUN npm run build:assets
 
 # Stage 2: Build
-FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
+FROM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 WORKDIR /app
 
@@ -26,8 +26,8 @@ COPY . .
 # Overlay generated assets before go:embed runs. URLs and load order stay intact.
 COPY --from=assets /app/.build/js/ ./cmd/server/static/js/
 
-# Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -o blocklist-server ./cmd/server/main.go
+# Build the application, stripped like the release binaries. Panic traces stay readable.
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o blocklist-server ./cmd/server
 
 # Stage 3: Final Image (no Node.js or npm dependencies)
 FROM alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
@@ -44,12 +44,13 @@ RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3 libssl3 busyb
 
 WORKDIR /home/blocklist/
 
-# Copy the binary from builder
-COPY --from=builder --chown=blocklist:blocklist /app/blocklist-server .
+# Copy the binary from builder. Root owns it, so the service user cannot replace it.
+COPY --from=builder /app/blocklist-server .
 
-# Create GeoIP directories and ensure permissions
+# Create GeoIP directories; the service user can write only to the download directory.
 RUN mkdir -p /usr/share/GeoIP /home/blocklist/geoip && \
-    chown -R blocklist:blocklist /home/blocklist/
+    chown root:root /home/blocklist && \
+    chown blocklist:blocklist /home/blocklist/geoip
 
 USER blocklist
 
