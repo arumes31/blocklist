@@ -310,11 +310,13 @@ Bearer token to create a temporary block in a test deployment:
 {"ip":"203.0.113.42","act":"ban","reason":"manual test","persist":false,"ttl":3600}
 ```
 
-`ttl` is in seconds: 24 hours when omitted, at most 365 days. Use `persist: true` for a
-persistent block. `selfwhitelist` / `selfwhitelist2` use the caller's source IP instead
-of an `ip` field; a `selfwhitelist` entry expires after 24 hours. Source-IP restrictions
-and forwarded addresses depend on `TRUSTED_PROXIES`; trust only the actual proxies in
-front of the application, never arbitrary client-supplied headers.
+`ttl` applies only to `ban` / `ban-ip`. It is in seconds: 24 hours when omitted, at most
+365 days. Use `persist: true` for a persistent block. Whitelist actions ignore both
+fields: a `whitelist` entry does not expire, a `selfwhitelist` entry expires after
+24 hours, and `whitelist2` / `selfwhitelist2` entries expire 3 hours after they were last
+added. `selfwhitelist` / `selfwhitelist2` use the caller's source IP instead of an `ip`
+field. Source-IP restrictions and forwarded addresses depend on `TRUSTED_PROXIES`; trust
+only the actual proxies in front of the application, never arbitrary client-supplied headers.
 Loopback is always trusted; `TRUSTED_PROXIES` replaces every other entry, and
 private, Docker or VPN ranges are no longer trusted implicitly. Behind a reverse
 proxy, set it to that proxy's exact address (for example its Docker network IP).
@@ -332,7 +334,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults, placeholders and values under 16 characters are rejected |
+| `SECRET_KEY` | Stable, high-entropy session key; use 32+ random characters. Changing it invalidates sessions and, unless `TOTP_ENCRYPTION_KEY` is set, makes stored authenticator secrets unreadable. | Must be set; insecure defaults, placeholders and values under 16 bytes are rejected |
 | `TOTP_ENCRYPTION_KEY` | Key for encrypting authenticator (TOTP) secrets in PostgreSQL (AES-256-GCM); same strength rules as `SECRET_KEY`. Set it to rotate `SECRET_KEY` independently. If the effective key changes, local accounts cannot sign in until an administrator resets their authenticator (or, for the recovery account, `admins.token` is cleared in the database). | `SECRET_KEY` |
 | `<NAME>_FILE` | For any text setting, read the value from this file instead of the variable (Docker/Kubernetes secrets), e.g. `SECRET_KEY_FILE`, `GUIPassword_FILE`, `REDIS_PASSWORD_FILE`. An unreadable file stops startup. | (unset) |
 | `POSTGRES_PASSWORD` | Password added to `POSTGRES_URL`/`POSTGRES_READ_URL` when the URL names a user without one; with `POSTGRES_PASSWORD_FILE` the password stays out of the environment. | (empty) |
@@ -361,7 +363,7 @@ them. See [config.go](../internal/config/config.go) for the complete list and
 | `SESSION_IDLE_MINUTES` | Sign out browser sessions after this many minutes without activity (`0` disables), and close their live-update WebSockets at the same point; the 7-day cookie lifetime still applies | `720` |
 | `LOGWEB` | Enable verbose web logging (debug level) | `false` |
 | `BLOCKED_RANGES` | Despite its name, these comma-separated CIDRs are protected from being blocked; this does not create whitelist records | (empty) |
-| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind credentials for downloading the City/ASN databases; the files go to `/home/blocklist/geoip` (`./geoip_data` with Compose) | (empty) |
+| `GEOIPUPDATE_ACCOUNT_ID` / `GEOIPUPDATE_LICENSE_KEY` | MaxMind credentials for downloading the City/ASN databases; in the container the files go to `/home/blocklist/geoip` (`./geoip_data` on the host with Compose). A server run from source saves them to `./geoip_data` but does not read that folder: copy them to `/usr/share/GeoIP` and restart it | (empty) |
 | `ENABLE_OUTBOUND_WEBHOOKS` | Master switch for outbound notifications | `false` |
 | `SMTP_HOST` | SMTP server for alerts | `""` |
 | `SMTP_PORT` | SMTP port | `587` |
