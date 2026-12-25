@@ -40,7 +40,7 @@ RUN addgroup -S blocklist && adduser -S blocklist -G blocklist
 
 # Install runtime data and apply targeted OpenSSL and BusyBox security updates without a
 # non-reproducible full-system upgrade.
-RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3 libssl3 busybox busybox-binsh ssl_client
+RUN apk add --no-cache --upgrade ca-certificates tzdata libcrypto3 libssl3 'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13'
 
 WORKDIR /home/blocklist/
 
