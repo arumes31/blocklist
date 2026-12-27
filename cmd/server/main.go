@@ -124,7 +124,7 @@ func main() {
 	// 8. Run Server with Graceful Shutdown
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           r,
+		Handler:           withoutForwardedPrefix(r),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -706,4 +706,16 @@ func setupFavicon(r *gin.Engine) {
 		c.Data(http.StatusOK, "image/png", file)
 	})
 
+}
+
+// withoutForwardedPrefix rejects an unsupported proxy header before Gin can
+// consult it during route lookup and trailing-slash redirects.
+func withoutForwardedPrefix(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if _, present := req.Header["X-Forwarded-Prefix"]; present {
+			req = req.Clone(req.Context())
+			req.Header.Del("X-Forwarded-Prefix")
+		}
+		next.ServeHTTP(w, req)
+	})
 }
