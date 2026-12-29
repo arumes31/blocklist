@@ -6,14 +6,14 @@ require (
 	github.com/alicebob/miniredis/v2 v2.41.0
 	github.com/bytedance/sonic v1.16.0
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/gin-contrib/sessions v1.1.6
-	github.com/gin-gonic/gin v1.12.0
+	github.com/gin-contrib/sessions v1.1.7
+	github.com/gin-gonic/gin v1.13.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/hibiken/asynq v0.26.0
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/jmoiron/sqlx v1.4.0
 	github.com/oschwald/geoip2-golang v1.13.0
 	github.com/pquerna/otp v1.5.0
